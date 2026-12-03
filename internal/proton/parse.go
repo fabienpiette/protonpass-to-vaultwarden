@@ -131,6 +131,11 @@ func parseItemView(data []byte) (Item, string, error) {
 		it.Type = "login"
 		it.Username, it.Email, it.Password = str(fields, "username"), str(fields, "email"), str(fields, "password")
 		it.TOTP = str(fields, "totp_uri")
+		// autofill_urls duplicates urls, so it is skipped on purpose.
+		// Passkeys are a non-goal and hold private key material: never dump them, only count.
+		if ps, ok := fields["passkeys"].([]any); ok && len(ps) > 0 {
+			it.Extra = append(it.Extra, Field{Name: "proton_passkeys_not_copied", Value: fmt.Sprint(len(ps)), Kind: FieldText})
+		}
 		if us, ok := fields["urls"].([]any); ok {
 			for _, u := range us {
 				if s, ok := u.(string); ok && s != "" {
@@ -159,6 +164,7 @@ func parseItemView(data []byte) (Item, string, error) {
 				it.Identity[camel(k)] = s
 			}
 		}
+		it.Extra = append(it.Extra, payloadFields(fields, nil, false)...) // extra_sections etc. as JSON
 	case "SshKey":
 		it.Type = "ssh-key"
 		it.SSH = &SSHKey{PrivateKey: str(fields, "private_key"), PublicKey: str(fields, "public_key"), Fingerprint: str(fields, "fingerprint")}
@@ -167,12 +173,13 @@ func parseItemView(data []byte) (Item, string, error) {
 		it.WiFi = &WiFi{SSID: str(fields, "ssid"), Password: str(fields, "password"), Security: str(fields, "security")}
 	case "Custom":
 		it.Type = "custom"
-		it.Extra = append(it.Extra, scalarFields(fields)...)
+		it.Extra = append(it.Extra, flattenSections(fields["sections"])...)
+		it.Extra = append(it.Extra, payloadFields(fields, map[string]bool{"sections": true}, true)...)
 	default:
 		// Unrecognized tag: keep every scalar so a wrong guess never drops data.
 		it.Type = "unknown"
 		it.Extra = append(it.Extra, Field{Name: "proton_type", Value: tag, Kind: FieldText})
-		it.Extra = append(it.Extra, scalarFields(fields)...)
+		it.Extra = append(it.Extra, payloadFields(fields, nil, true)...)
 	}
 
 	for _, raw := range c.ExtraFields {
@@ -202,21 +209,75 @@ func splitEnum(raw json.RawMessage) (string, map[string]any, error) {
 	return "", nil, nil
 }
 
-func scalarFields(m map[string]any) []Field {
+// payloadFields turns payload values into text extras so nothing is silently dropped:
+// scalars (when scalars is true) become plain values, non-empty arrays/objects become
+// compact JSON named after their key. Keys in skip are ignored.
+func payloadFields(m map[string]any, skip map[string]bool, scalars bool) []Field {
 	keys := make([]string, 0, len(m))
 	for k := range m {
-		keys = append(keys, k)
+		if !skip[k] {
+			keys = append(keys, k)
+		}
 	}
 	sort.Strings(keys)
 	var out []Field
 	for _, k := range keys {
 		switch x := m[k].(type) {
+		case nil:
 		case string:
-			if x != "" {
+			if scalars && x != "" {
 				out = append(out, Field{Name: k, Value: x, Kind: FieldText})
 			}
 		case float64, bool:
-			out = append(out, Field{Name: k, Value: fmt.Sprint(x), Kind: FieldText})
+			if scalars {
+				out = append(out, Field{Name: k, Value: fmt.Sprint(x), Kind: FieldText})
+			}
+		case []any:
+			if len(x) > 0 {
+				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldText})
+			}
+		case map[string]any:
+			if len(x) > 0 {
+				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldText})
+			}
+		}
+	}
+	return out
+}
+
+func compactJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%v", v)
+	}
+	return string(b)
+}
+
+// flattenSections flattens custom-item sections into extra fields. A section of
+// unknown shape is kept as JSON rather than dropped.
+func flattenSections(v any) []Field {
+	secs, _ := v.([]any)
+	var out []Field
+	for _, s := range secs {
+		sm, ok := s.(map[string]any)
+		if !ok {
+			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldText})
+			continue
+		}
+		var fs []any
+		for _, key := range []string{"section_fields", "fields"} {
+			if l, ok := sm[key].([]any); ok {
+				fs = l
+				break
+			}
+		}
+		if fs == nil {
+			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldText})
+			continue
+		}
+		for _, f := range fs {
+			raw, _ := json.Marshal(f)
+			out = append(out, parseExtra(raw))
 		}
 	}
 	return out
@@ -228,7 +289,9 @@ func parseExtra(raw json.RawMessage) Field {
 		AltName string          `json:"name"`
 		Content json.RawMessage `json:"content"`
 	}
-	_ = json.Unmarshal(raw, &e)
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return Field{Name: "unparsed_extra_field", Value: string(raw), Kind: FieldText}
+	}
 	f := Field{Name: e.Name}
 	if f.Name == "" {
 		f.Name = e.AltName
@@ -238,10 +301,15 @@ func parseExtra(raw json.RawMessage) Field {
 		f.Value = plain
 		return f
 	}
-	var tagged map[string]any
-	if json.Unmarshal(e.Content, &tagged) == nil {
+	var tagged map[string]json.RawMessage
+	if json.Unmarshal(e.Content, &tagged) == nil && len(tagged) == 1 {
 		for tag, val := range tagged {
-			f.Value = fmt.Sprint(val)
+			var sv string
+			if json.Unmarshal(val, &sv) == nil {
+				f.Value = sv
+			} else {
+				f.Value = string(val)
+			}
 			switch strings.ToLower(tag) {
 			case "hidden":
 				f.Kind = FieldHidden
@@ -249,7 +317,9 @@ func parseExtra(raw json.RawMessage) Field {
 				f.Kind = FieldTOTP
 			}
 		}
+		return f
 	}
+	f.Value = string(e.Content) // unknown content shape: keep the raw JSON text
 	return f
 }
 

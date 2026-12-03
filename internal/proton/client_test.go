@@ -115,12 +115,20 @@ func TestReadParsesEveryFixtureType(t *testing.T) {
 		t.Fatalf("login extras: %+v", le)
 	}
 	wantExtra := []Field{{"Pin", "4321", FieldHidden}, {"Region", "eu", FieldText}, {"2FA", "otpauth://totp/Ex2?secret=KRSXG5CTMVRXEZLU", FieldTOTP}}
-	if len(le.Extra) != 3 {
+	if len(le.Extra) != 4 {
 		t.Fatalf("extras: %+v", le.Extra)
 	}
+	if le.Extra[0] != (Field{"proton_passkeys_not_copied", "1", FieldText}) {
+		t.Fatalf("passkey note: %+v", le.Extra[0])
+	}
+	for _, f := range le.Extra {
+		if strings.Contains(f.Value, "PASSKEY_PRIVATE_MATERIAL") {
+			t.Fatal("passkey material leaked")
+		}
+	}
 	for i, w := range wantExtra {
-		if le.Extra[i] != w {
-			t.Fatalf("extra %d: got %+v want %+v", i, le.Extra[i], w)
+		if le.Extra[i+1] != w {
+			t.Fatalf("extra %d: got %+v want %+v", i, le.Extra[i+1], w)
 		}
 	}
 	if n := m["A Note"]; n.Type != "note" || n.Note != "note body line" {
@@ -144,15 +152,21 @@ func TestReadParsesEveryFixtureType(t *testing.T) {
 	if w := m["A WiFi"]; w.Type != "wifi" || w.WiFi == nil || *w.WiFi != (WiFi{SSID: "HomeNet", Password: "wifi-pass", Security: "WPA2"}) {
 		t.Fatalf("wifi: %+v", w.WiFi)
 	}
-	if cu := m["A Custom"]; cu.Type != "custom" || len(cu.Extra) != 1 || cu.Extra[0].Value != "custom-val" {
+	cu := m["A Custom"]
+	if cu.Type != "custom" || len(cu.Extra) != 3 ||
+		cu.Extra[0] != (Field{"SecText", "sv", FieldText}) || cu.Extra[1] != (Field{"SecHidden", "hv", FieldHidden}) ||
+		cu.Extra[2] != (Field{"Anything", "custom-val", FieldText}) {
 		t.Fatalf("custom: %+v", cu)
+	}
+	if !strings.Contains(fieldVal(id.Extra, "extra_sections"), `"Rex"`) {
+		t.Fatalf("identity extra_sections dropped: %+v", id.Extra)
 	}
 	u := m["Future Type"]
 	got := map[string]string{}
 	for _, f := range u.Extra {
 		got[f.Name] = f.Value
 	}
-	if u.Type != "unknown" || got["proton_type"] != "QuantumKey" || got["label"] != "qk" || got["secret"] != "zzz" || got["count"] != "3" {
+	if u.Type != "unknown" || got["proton_type"] != "QuantumKey" || got["label"] != "qk" || got["secret"] != "zzz" || got["count"] != "3" || got["nested"] != `{"a":1}` {
 		t.Fatalf("unknown type must keep scalars: %+v", u)
 	}
 	if f := m["In Folder"]; f.Folder != "Parent/Child" || f.Username != "fu" {
@@ -192,5 +206,31 @@ func TestReadErrorPropagates(t *testing.T) {
 	r := &fakeRunner{fn: func(execx.Cmd) ([]byte, error) { return nil, boom }}
 	if _, err := NewClient(r, "t", "", "/s").Read(context.Background()); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func fieldVal(fs []Field, name string) string {
+	for _, f := range fs {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return ""
+}
+
+func TestParseExtraKeepsOddContent(t *testing.T) {
+	cases := []struct {
+		in   string
+		want Field
+	}{
+		{`{"field_name":"A","content":{"Text":["x","y"]}}`, Field{"A", `["x","y"]`, FieldText}},
+		{`{"field_name":"B","content":5}`, Field{"B", "5", FieldText}},
+		{`{"field_name":"C","content":{"Hidden":"h","Other":"o"}}`, Field{"C", `{"Hidden":"h","Other":"o"}`, FieldText}},
+		{`"not an object"`, Field{"unparsed_extra_field", `"not an object"`, FieldText}},
+	}
+	for _, c := range cases {
+		if got := parseExtra([]byte(c.in)); got != c.want {
+			t.Errorf("%s: got %+v want %+v", c.in, got, c.want)
+		}
 	}
 }

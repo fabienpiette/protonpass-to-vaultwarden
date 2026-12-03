@@ -17,7 +17,11 @@
             "https://b.example/"
           ],
           "totp_uri": "otpauth://totp/Ex?secret=JBSWY3DPEHPK3PXP",
-          "passkeys": [],
+          "passkeys": [
+            {
+              "credential_id": "PASSKEY_PRIVATE_MATERIAL"
+            }
+          ],
           "autofill_urls": []
         }
       },

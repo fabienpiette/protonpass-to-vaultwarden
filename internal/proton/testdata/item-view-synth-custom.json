@@ -9,7 +9,25 @@
       "item_uuid": "deadbeef",
       "content": {
         "Custom": {
-          "sections": []
+          "sections": [
+            {
+              "section_name": "Sec1",
+              "section_fields": [
+                {
+                  "field_name": "SecText",
+                  "content": {
+                    "Text": "sv"
+                  }
+                },
+                {
+                  "field_name": "SecHidden",
+                  "content": {
+                    "Hidden": "hv"
+                  }
+                }
+              ]
+            }
+          ]
         }
       },
       "extra_fields": [

@@ -20,7 +20,19 @@
           "city": "Paris",
           "country_or_region": "FR",
           "social_security_number": "000-00-0000",
-          "extra_sections": []
+          "extra_sections": [
+            {
+              "section_name": "Pets",
+              "section_fields": [
+                {
+                  "field_name": "Dog",
+                  "content": {
+                    "Text": "Rex"
+                  }
+                }
+              ]
+            }
+          ]
         }
       },
       "extra_fields": [],
