@@ -21,7 +21,7 @@ type Report struct {
 
 // identityMap maps Proton identity field names to Bitwarden identity
 // setters. Extend it when new real-world field names show up; anything not
-// listed becomes a text custom field.
+// listed becomes a hidden custom field (it may be sensitive, e.g. a tax id).
 var identityMap = map[string]func(*bitwarden.Identity) *string{
 	"firstName":            func(i *bitwarden.Identity) *string { return &i.FirstName },
 	"middleName":           func(i *bitwarden.Identity) *string { return &i.MiddleName },
@@ -236,7 +236,7 @@ func uris(urls []string) []bitwarden.URI {
 }
 
 // identity maps known Proton identity keys; unmapped non-empty keys are
-// returned as text fields sorted by name.
+// returned as hidden fields sorted by name, since they may be sensitive.
 func identity(m map[string]string) (*bitwarden.Identity, []bitwarden.Field) {
 	id := &bitwarden.Identity{}
 	keys := make([]string, 0, len(m))
@@ -252,7 +252,7 @@ func identity(m map[string]string) (*bitwarden.Identity, []bitwarden.Field) {
 		}
 		target, ok := identityMap[k]
 		if !ok {
-			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldText})
+			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldHidden})
 			continue
 		}
 		dst := target(id)
@@ -260,7 +260,7 @@ func identity(m map[string]string) (*bitwarden.Identity, []bitwarden.Field) {
 			*dst = v
 		} else {
 			// two aliases hold different values for one field: keep the first
-			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldText})
+			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldHidden})
 		}
 	}
 	if full := strings.TrimSpace(m["fullName"]); full != "" {

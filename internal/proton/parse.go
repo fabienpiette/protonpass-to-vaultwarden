@@ -53,16 +53,23 @@ type itemViewJSON struct {
 	} `json:"item"`
 }
 
-func parseVaultNames(data []byte) ([]string, error) {
+// vaultRef names a vault and the share id it is listed by. Vault names are
+// not unique, so items are always listed by share id.
+type vaultRef struct{ Name, ShareID string }
+
+func parseVaults(data []byte) ([]vaultRef, error) {
 	var v vaultListJSON
 	if err := json.Unmarshal(data, &v); err != nil {
 		return nil, fmt.Errorf("parse vault list: %w", err)
 	}
-	names := make([]string, 0, len(v.Vaults))
-	for _, x := range v.Vaults {
-		names = append(names, x.Name)
+	refs := make([]vaultRef, 0, len(v.Vaults))
+	for i, x := range v.Vaults {
+		if x.ShareID == "" {
+			return nil, fmt.Errorf("parse vault list: vault #%d has no share_id", i+1)
+		}
+		refs = append(refs, vaultRef{Name: x.Name, ShareID: x.ShareID})
 	}
-	return names, nil
+	return refs, nil
 }
 
 func parseItemList(data []byte) (itemListJSON, error) {
@@ -106,14 +113,82 @@ func folderPaths(fs []folderJSON) map[string]string {
 	return out
 }
 
-func str(m map[string]any, k string) string {
-	if s, ok := m[k].(string); ok {
-		return s
+// payload is the decoded body of a content enum. It records which keys a
+// type mapping consumed, so every other key can be kept rather than dropped.
+type payload struct {
+	m    map[string]any
+	used map[string]bool
+}
+
+// str consumes k when it is a string or absent/null and returns it. A key
+// holding anything else is left unconsumed, so it is kept as a hidden extra.
+func (p *payload) str(k string) string {
+	switch x := p.m[k].(type) {
+	case nil:
+		p.used[k] = true
+	case string:
+		p.used[k] = true
+		return x
 	}
 	return ""
 }
 
+func (p *payload) skip(keys ...string) {
+	for _, k := range keys {
+		p.used[k] = true
+	}
+}
+
+// sectionKeys hold lists of sections or extra fields on any item type.
+var sectionKeys = []string{"sections", "extra_sections"}
+
+// rest returns extras for everything not yet consumed: section lists are
+// flattened (keeping each field's kind), identity-style extra_* lists of
+// extra fields are parsed, and every other non-empty key becomes a hidden
+// field, since nothing says it is safe to show.
+func (p *payload) rest() []Field {
+	var out []Field
+	for _, k := range sectionKeys {
+		if v, ok := p.m[k]; ok && !p.used[k] {
+			if _, isList := v.([]any); isList || v == nil {
+				out = append(out, flattenSections(v)...)
+				p.used[k] = true
+			}
+		}
+	}
+	keys := make([]string, 0, len(p.m))
+	for k := range p.m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if p.used[k] || !strings.HasPrefix(k, "extra_") {
+			continue
+		}
+		if l, ok := p.m[k].([]any); ok {
+			for _, e := range l {
+				out = append(out, extraOrHidden(k, e))
+			}
+			p.used[k] = true
+		}
+	}
+	return append(out, payloadFields(p.m, p.used)...)
+}
+
+// extraOrHidden parses e as an extra field when it has that shape, else keeps
+// it as hidden JSON named after key.
+func extraOrHidden(key string, e any) Field {
+	if em, ok := e.(map[string]any); ok {
+		if _, has := em["content"]; has {
+			raw, _ := json.Marshal(e)
+			return parseExtra(raw)
+		}
+	}
+	return Field{Name: key, Value: compactJSON(e), Kind: FieldHidden}
+}
+
 // parseItemView turns one `item view` document into an Item. Folder is left to the caller.
+// Errors name the item id, never the title.
 func parseItemView(data []byte) (Item, string, error) {
 	var v itemViewJSON
 	if err := json.Unmarshal(data, &v); err != nil {
@@ -122,24 +197,46 @@ func parseItemView(data []byte) (Item, string, error) {
 	c := v.Item.Content
 	it := Item{ID: v.Item.ID, Title: c.Title, Note: c.Note}
 
-	tag, fields, err := splitEnum(c.Content)
+	tag, body, err := splitEnum(c.Content)
 	if err != nil {
-		return Item{}, "", err
+		return Item{}, "", fmt.Errorf("item %s: %w", v.Item.ID, err)
 	}
+	fields, isObj := body.(map[string]any)
+	if !isObj && body != nil {
+		if knownTags[tag] {
+			return Item{}, "", fmt.Errorf("item %s: unexpected %s content shape (want an object)", v.Item.ID, tag)
+		}
+		// Unknown tag with a non-object body: keep the body itself.
+		it.Type = "unknown"
+		it.Extra = append(it.Extra, Field{Name: "proton_type", Value: tag, Kind: FieldText},
+			Field{Name: "proton_payload", Value: compactJSON(body), Kind: FieldHidden})
+		for _, raw := range c.ExtraFields {
+			it.Extra = append(it.Extra, parseExtra(raw))
+		}
+		return it, v.Item.FolderID, nil
+	}
+	p := &payload{m: fields, used: map[string]bool{}}
+
 	switch tag {
 	case "Login":
 		it.Type = "login"
-		it.Username, it.Email, it.Password = str(fields, "username"), str(fields, "email"), str(fields, "password")
-		it.TOTP = str(fields, "totp_uri")
+		it.Username, it.Email, it.Password = p.str("username"), p.str("email"), p.str("password")
+		it.TOTP = p.str("totp_uri")
 		// autofill_urls duplicates urls, so it is skipped on purpose.
 		// Passkeys are a non-goal and hold private key material: never dump them, only count.
+		p.skip("autofill_urls", "passkeys")
 		if ps, ok := fields["passkeys"].([]any); ok && len(ps) > 0 {
 			it.Extra = append(it.Extra, Field{Name: "proton_passkeys_not_copied", Value: fmt.Sprint(len(ps)), Kind: FieldText})
 		}
 		if us, ok := fields["urls"].([]any); ok {
+			p.skip("urls")
 			for _, u := range us {
-				if s, ok := u.(string); ok && s != "" {
-					it.URLs = append(it.URLs, s)
+				if s, ok := u.(string); ok {
+					if s != "" {
+						it.URLs = append(it.URLs, s)
+					}
+				} else if u != nil {
+					it.Extra = append(it.Extra, Field{Name: "urls", Value: compactJSON(u), Kind: FieldHidden})
 				}
 			}
 		}
@@ -147,40 +244,40 @@ func parseItemView(data []byte) (Item, string, error) {
 		it.Type = "note"
 	case "Alias":
 		it.Type = "alias"
-		it.AliasEmail = str(fields, "alias_email")
+		it.AliasEmail = p.str("alias_email")
 	case "CreditCard":
 		it.Type = "credit-card"
 		card := &Card{
-			Holder: str(fields, "cardholder_name"), Number: str(fields, "number"),
-			CVV: str(fields, "verification_number"), PIN: str(fields, "pin"), Brand: str(fields, "card_type"),
+			Holder: p.str("cardholder_name"), Number: p.str("number"),
+			CVV: p.str("verification_number"), PIN: p.str("pin"), Brand: p.str("card_type"),
 		}
-		card.ExpMonth, card.ExpYear = splitExpiry(str(fields, "expiration_date"))
+		card.ExpMonth, card.ExpYear = splitExpiry(p.str("expiration_date"))
 		it.Card = card
 	case "Identity":
 		it.Type = "identity"
 		it.Identity = map[string]string{}
 		for k, val := range fields {
-			if s, ok := val.(string); ok && s != "" {
-				it.Identity[camel(k)] = s
+			if s, ok := val.(string); ok {
+				p.skip(k)
+				if s != "" {
+					it.Identity[camel(k)] = s
+				}
 			}
 		}
-		it.Extra = append(it.Extra, payloadFields(fields, nil, false)...) // extra_sections etc. as JSON
 	case "SshKey":
 		it.Type = "ssh-key"
-		it.SSH = &SSHKey{PrivateKey: str(fields, "private_key"), PublicKey: str(fields, "public_key"), Fingerprint: str(fields, "fingerprint")}
+		it.SSH = &SSHKey{PrivateKey: p.str("private_key"), PublicKey: p.str("public_key"), Fingerprint: p.str("fingerprint")}
 	case "Wifi":
 		it.Type = "wifi"
-		it.WiFi = &WiFi{SSID: str(fields, "ssid"), Password: str(fields, "password"), Security: str(fields, "security")}
+		it.WiFi = &WiFi{SSID: p.str("ssid"), Password: p.str("password"), Security: p.str("security")}
 	case "Custom":
 		it.Type = "custom"
-		it.Extra = append(it.Extra, flattenSections(fields["sections"])...)
-		it.Extra = append(it.Extra, payloadFields(fields, map[string]bool{"sections": true}, true)...)
 	default:
-		// Unrecognized tag: keep every scalar so a wrong guess never drops data.
+		// Unrecognized tag: keep every value so a wrong guess never drops data.
 		it.Type = "unknown"
 		it.Extra = append(it.Extra, Field{Name: "proton_type", Value: tag, Kind: FieldText})
-		it.Extra = append(it.Extra, payloadFields(fields, nil, true)...)
 	}
+	it.Extra = append(it.Extra, p.rest()...)
 
 	for _, raw := range c.ExtraFields {
 		it.Extra = append(it.Extra, parseExtra(raw))
@@ -188,13 +285,24 @@ func parseItemView(data []byte) (Item, string, error) {
 	return it, v.Item.FolderID, nil
 }
 
-// splitEnum decodes an externally tagged serde enum: "Tag" or {"Tag": {...}}.
-func splitEnum(raw json.RawMessage) (string, map[string]any, error) {
+// knownTags are the content types with a dedicated mapping; their body must
+// be a JSON object (or null).
+var knownTags = map[string]bool{
+	"Login": true, "Note": true, "Alias": true, "CreditCard": true,
+	"Identity": true, "SshKey": true, "Wifi": true, "Custom": true,
+}
+
+// splitEnum decodes an externally tagged serde enum: "Tag" or {"Tag": body}.
+// Any other shape is an error, so an item is never imported hollow.
+func splitEnum(raw json.RawMessage) (string, any, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil, fmt.Errorf("item has no content")
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
+		if s == "" {
+			return "", nil, fmt.Errorf("item content has an empty type")
+		}
 		return s, nil, nil
 	}
 	var m map[string]json.RawMessage
@@ -202,17 +310,20 @@ func splitEnum(raw json.RawMessage) (string, map[string]any, error) {
 		return "", nil, fmt.Errorf("unexpected item content shape")
 	}
 	for tag, body := range m {
-		var f map[string]any
-		_ = json.Unmarshal(body, &f) // non-object body: no fields
-		return tag, f, nil
+		var b any
+		if err := json.Unmarshal(body, &b); err != nil {
+			return "", nil, fmt.Errorf("unexpected %s content: %w", tag, err)
+		}
+		return tag, b, nil
 	}
 	return "", nil, nil
 }
 
-// payloadFields turns payload values into text extras so nothing is silently dropped:
-// scalars (when scalars is true) become plain values, non-empty arrays/objects become
-// compact JSON named after their key. Keys in skip are ignored.
-func payloadFields(m map[string]any, skip map[string]bool, scalars bool) []Field {
+// payloadFields turns payload values into hidden extras so nothing is
+// silently dropped: scalars become plain values, non-empty arrays/objects
+// become compact JSON named after their key. Keys in skip are ignored.
+// Everything is hidden: nothing says these values are safe to show.
+func payloadFields(m map[string]any, skip map[string]bool) []Field {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		if !skip[k] {
@@ -225,20 +336,18 @@ func payloadFields(m map[string]any, skip map[string]bool, scalars bool) []Field
 		switch x := m[k].(type) {
 		case nil:
 		case string:
-			if scalars && x != "" {
-				out = append(out, Field{Name: k, Value: x, Kind: FieldText})
+			if x != "" {
+				out = append(out, Field{Name: k, Value: x, Kind: FieldHidden})
 			}
 		case float64, bool:
-			if scalars {
-				out = append(out, Field{Name: k, Value: fmt.Sprint(x), Kind: FieldText})
-			}
+			out = append(out, Field{Name: k, Value: fmt.Sprint(x), Kind: FieldHidden})
 		case []any:
 			if len(x) > 0 {
-				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldText})
+				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldHidden})
 			}
 		case map[string]any:
 			if len(x) > 0 {
-				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldText})
+				out = append(out, Field{Name: k, Value: compactJSON(x), Kind: FieldHidden})
 			}
 		}
 	}
@@ -253,15 +362,15 @@ func compactJSON(v any) string {
 	return string(b)
 }
 
-// flattenSections flattens custom-item sections into extra fields. A section of
-// unknown shape is kept as JSON rather than dropped.
+// flattenSections flattens sections into extra fields, keeping each field's
+// kind. A section of unknown shape is kept as hidden JSON rather than dropped.
 func flattenSections(v any) []Field {
 	secs, _ := v.([]any)
 	var out []Field
 	for _, s := range secs {
 		sm, ok := s.(map[string]any)
 		if !ok {
-			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldText})
+			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldHidden})
 			continue
 		}
 		var fs []any
@@ -272,7 +381,7 @@ func flattenSections(v any) []Field {
 			}
 		}
 		if fs == nil {
-			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldText})
+			out = append(out, Field{Name: "section", Value: compactJSON(s), Kind: FieldHidden})
 			continue
 		}
 		for _, f := range fs {
@@ -283,6 +392,9 @@ func flattenSections(v any) []Field {
 	return out
 }
 
+// parseExtra decodes one extra field. Only an explicit Text tag with a string
+// value is shown; every other shape (raw JSON, unknown tags) is hidden, since
+// nothing says it is safe to show.
 func parseExtra(raw json.RawMessage) Field {
 	var e struct {
 		Name    string          `json:"field_name"`
@@ -290,9 +402,9 @@ func parseExtra(raw json.RawMessage) Field {
 		Content json.RawMessage `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return Field{Name: "unparsed_extra_field", Value: string(raw), Kind: FieldText}
+		return Field{Name: "unparsed_extra_field", Value: string(raw), Kind: FieldHidden}
 	}
-	f := Field{Name: e.Name}
+	f := Field{Name: e.Name, Kind: FieldHidden}
 	if f.Name == "" {
 		f.Name = e.AltName
 	}
@@ -305,21 +417,21 @@ func parseExtra(raw json.RawMessage) Field {
 	if json.Unmarshal(e.Content, &tagged) == nil && len(tagged) == 1 {
 		for tag, val := range tagged {
 			var sv string
-			if json.Unmarshal(val, &sv) == nil {
-				f.Value = sv
-			} else {
-				f.Value = string(val)
+			if json.Unmarshal(val, &sv) != nil {
+				f.Value = string(val) // non-string value: keep the raw JSON, hidden
+				return f
 			}
+			f.Value = sv
 			switch strings.ToLower(tag) {
-			case "hidden":
-				f.Kind = FieldHidden
+			case "text":
+				f.Kind = FieldText
 			case "totp":
 				f.Kind = FieldTOTP
 			}
 		}
 		return f
 	}
-	f.Value = string(e.Content) // unknown content shape: keep the raw JSON text
+	f.Value = string(e.Content) // unknown content shape: keep the raw JSON text, hidden
 	return f
 }
 

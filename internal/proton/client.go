@@ -3,6 +3,7 @@ package proton
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/execx"
@@ -32,7 +33,15 @@ func (c *Client) run(ctx context.Context, env map[string]string, args ...string)
 }
 
 // Login authenticates with the personal access token (passed via env only).
+// It first (re)creates the session dir with mode 0700; in the container that
+// dir is on the /tmp tmpfs, so the session key never reaches persistent disk.
 func (c *Client) Login(ctx context.Context) error {
+	if err := os.MkdirAll(c.sessions, 0o700); err != nil {
+		return fmt.Errorf("pass-cli session dir: %w", err)
+	}
+	if err := os.Chmod(c.sessions, 0o700); err != nil {
+		return fmt.Errorf("pass-cli session dir: %w", err)
+	}
 	env := c.baseEnv()
 	env["PROTON_PASS_PERSONAL_ACCESS_TOKEN"] = c.token
 	if c.extra != "" {
@@ -51,13 +60,13 @@ func (c *Client) Read(ctx context.Context) ([]Vault, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pass-cli vault list: %w", err)
 	}
-	names, err := parseVaultNames(out)
+	refs, err := parseVaults(out)
 	if err != nil {
 		return nil, err
 	}
-	vaults := make([]Vault, 0, len(names))
-	for _, name := range names {
-		v, err := c.readVault(ctx, name)
+	vaults := make([]Vault, 0, len(refs))
+	for _, ref := range refs {
+		v, err := c.readVault(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -66,11 +75,13 @@ func (c *Client) Read(ctx context.Context) ([]Vault, error) {
 	return vaults, nil
 }
 
-func (c *Client) readVault(ctx context.Context, name string) (Vault, error) {
-	v := Vault{Name: name}
-	out, err := c.run(ctx, c.baseEnv(), "item", "list", "--vault-name", name, "--filter-state", "active", "--output", "json")
+// readVault lists by share id, not name: vault names are not unique, and a
+// name lookup would read the first duplicate twice and never the other.
+func (c *Client) readVault(ctx context.Context, ref vaultRef) (Vault, error) {
+	v := Vault{Name: ref.Name}
+	out, err := c.run(ctx, c.baseEnv(), "item", "list", "--share-id", ref.ShareID, "--filter-state", "active", "--output", "json")
 	if err != nil {
-		return v, fmt.Errorf("pass-cli item list (%s): %w", name, err)
+		return v, fmt.Errorf("pass-cli item list (share %s): %w", ref.ShareID, err)
 	}
 	list, err := parseItemList(out)
 	if err != nil {
@@ -81,9 +92,13 @@ func (c *Client) readVault(ctx context.Context, name string) (Vault, error) {
 		if li.State != "" && li.State != "Active" {
 			continue
 		}
-		raw, err := c.run(ctx, c.baseEnv(), "item", "view", "--share-id", li.ShareID, "--item-id", li.ID, "--output", "json")
+		share := li.ShareID
+		if share == "" {
+			share = ref.ShareID
+		}
+		raw, err := c.run(ctx, c.baseEnv(), "item", "view", "--share-id", share, "--item-id", li.ID, "--output", "json")
 		if err != nil {
-			return v, fmt.Errorf("pass-cli item view: %w", err)
+			return v, fmt.Errorf("pass-cli item view (item %s): %w", li.ID, err)
 		}
 		it, viewFolder, err := parseItemView(raw)
 		if err != nil {

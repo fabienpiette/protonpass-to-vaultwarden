@@ -195,9 +195,10 @@ func TestIdentityUnmappedBecomeFields(t *testing.T) {
 	got := convertOne(t, proton.Item{ID: "1", Title: "i", Type: "identity",
 		Identity: map[string]string{"email": "a@b.c", "zeta": "z", "alpha": "a", "birthdate": "", "twitter": "@x"},
 		Extra:    []proton.Field{{Name: "extra", Value: "e"}}})
-	wantField(t, got, "alpha", "a", bitwarden.FieldText)
-	wantField(t, got, "twitter", "@x", bitwarden.FieldText)
-	wantField(t, got, "zeta", "z", bitwarden.FieldText)
+	// Unmapped identity values may be sensitive (e.g. a tax id): hidden.
+	wantField(t, got, "alpha", "a", bitwarden.FieldHidden)
+	wantField(t, got, "twitter", "@x", bitwarden.FieldHidden)
+	wantField(t, got, "zeta", "z", bitwarden.FieldHidden)
 	wantField(t, got, "extra", "e", bitwarden.FieldText)
 	if _, ok := field(got, "email"); ok {
 		t.Error("mapped key leaked into fields")
@@ -347,7 +348,7 @@ func TestIdentityAliasCollisions(t *testing.T) {
 	if got.Identity.Address1 != "A" {
 		t.Errorf("first value must win: %+v", got.Identity)
 	}
-	wantField(t, got, "streetAddress", "B", bitwarden.FieldText)
+	wantField(t, got, "streetAddress", "B", bitwarden.FieldHidden)
 	got = convertOne(t, proton.Item{ID: "1", Title: "i", Type: "identity",
 		Identity: map[string]string{"address1": "A", "streetAddress": "A"}})
 	if _, ok := field(got, "streetAddress"); ok {

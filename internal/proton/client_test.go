@@ -158,8 +158,8 @@ func TestReadParsesEveryFixtureType(t *testing.T) {
 		cu.Extra[2] != (Field{"Anything", "custom-val", FieldText}) {
 		t.Fatalf("custom: %+v", cu)
 	}
-	if !strings.Contains(fieldVal(id.Extra, "extra_sections"), `"Rex"`) {
-		t.Fatalf("identity extra_sections dropped: %+v", id.Extra)
+	if len(id.Extra) != 1 || id.Extra[0] != (Field{"Dog", "Rex", FieldText}) {
+		t.Fatalf("identity extra_sections not flattened: %+v", id.Extra)
 	}
 	u := m["Future Type"]
 	got := map[string]string{}
@@ -179,12 +179,13 @@ func TestReadParsesEveryFixtureType(t *testing.T) {
 
 func TestLoginPassesTokenViaEnvNotArgs(t *testing.T) {
 	r := &fakeRunner{fn: func(execx.Cmd) ([]byte, error) { return nil, nil }}
-	if err := NewClient(r, "pst_TOKEN::KEY", "extrapw", "/sess").Login(context.Background()); err != nil {
+	sess := filepath.Join(t.TempDir(), "sess")
+	if err := NewClient(r, "pst_TOKEN::KEY", "extrapw", sess).Login(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	c := r.calls[0]
 	if c.Env["PROTON_PASS_PERSONAL_ACCESS_TOKEN"] != "pst_TOKEN::KEY" || c.Env["PROTON_PASS_EXTRA_PASSWORD"] != "extrapw" ||
-		c.Env["PROTON_PASS_KEY_PROVIDER"] != "fs" || c.Env["PROTON_PASS_SESSION_DIR"] != "/sess" {
+		c.Env["PROTON_PASS_KEY_PROVIDER"] != "fs" || c.Env["PROTON_PASS_SESSION_DIR"] != sess {
 		t.Fatalf("env: %v", c.Env)
 	}
 	for _, a := range c.Args {
@@ -209,28 +210,86 @@ func TestReadErrorPropagates(t *testing.T) {
 	}
 }
 
-func fieldVal(fs []Field, name string) string {
-	for _, f := range fs {
-		if f.Name == name {
-			return f.Value
+// Two vaults with the same name must both be read, each by its own share id.
+func TestReadListsItemsByShareID(t *testing.T) {
+	r := &fakeRunner{fn: func(c execx.Cmd) ([]byte, error) {
+		switch {
+		case c.Args[0] == "vault":
+			return []byte(`{"vaults":[{"name":"Dup","share_id":"SHARE_A","vault_id":"VA"},
+				{"name":"Dup","share_id":"SHARE_B","vault_id":"VB"}]}`), nil
+		case c.Args[0] == "item" && c.Args[1] == "list":
+			if arg(c, "--vault-name") != "" {
+				return nil, errors.New("listed by vault name")
+			}
+			sh := arg(c, "--share-id")
+			return []byte(`{"items":[{"id":"ITEM_` + sh + `","share_id":"` + sh + `","state":"Active"}],"folders":[]}`), nil
+		case c.Args[0] == "item" && c.Args[1] == "view":
+			return view(arg(c, "--item-id"), "t", `"Note"`), nil
 		}
+		return nil, errors.New("unexpected command " + strings.Join(c.Args, " "))
+	}}
+	vs, err := NewClient(r, "tok", "", t.TempDir()).Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return ""
+	if len(vs) != 2 || vs[0].Name != "Dup" || vs[1].Name != "Dup" ||
+		len(vs[0].Items) != 1 || vs[0].Items[0].ID != "ITEM_SHARE_A" ||
+		len(vs[1].Items) != 1 || vs[1].Items[0].ID != "ITEM_SHARE_B" {
+		t.Fatalf("vaults: %+v", vs)
+	}
 }
 
-func TestParseExtraKeepsOddContent(t *testing.T) {
-	cases := []struct {
-		in   string
-		want Field
-	}{
-		{`{"field_name":"A","content":{"Text":["x","y"]}}`, Field{"A", `["x","y"]`, FieldText}},
-		{`{"field_name":"B","content":5}`, Field{"B", "5", FieldText}},
-		{`{"field_name":"C","content":{"Hidden":"h","Other":"o"}}`, Field{"C", `{"Hidden":"h","Other":"o"}`, FieldText}},
-		{`"not an object"`, Field{"unparsed_extra_field", `"not an object"`, FieldText}},
-	}
-	for _, c := range cases {
-		if got := parseExtra([]byte(c.in)); got != c.want {
-			t.Errorf("%s: got %+v want %+v", c.in, got, c.want)
+// A vault without a share id cannot be listed unambiguously: fail loudly.
+func TestReadFailsOnVaultWithoutShareID(t *testing.T) {
+	r := &fakeRunner{fn: func(c execx.Cmd) ([]byte, error) {
+		if c.Args[0] == "vault" {
+			return []byte(`{"vaults":[{"name":"NoShare"}]}`), nil
 		}
+		return []byte(`{"items":[],"folders":[]}`), nil
+	}}
+	if _, err := NewClient(r, "tok", "", t.TempDir()).Read(context.Background()); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+// The session dir lives on tmpfs and is (re)created 0700 at each login.
+func TestLoginCreatesPrivateSessionDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pass-cli")
+	r := &fakeRunner{fn: func(execx.Cmd) ([]byte, error) { return nil, nil }}
+	if err := NewClient(r, "tok", "", dir).Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("session dir: %v %v", fi, err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewClient(r, "tok", "", dir).Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("session dir perms not reset: %v", fi.Mode())
+	}
+}
+
+func TestItemViewUsesVaultShareIDWhenListOmitsIt(t *testing.T) {
+	r := &fakeRunner{fn: func(c execx.Cmd) ([]byte, error) {
+		switch {
+		case c.Args[0] == "vault":
+			return []byte(`{"vaults":[{"name":"V","share_id":"SHARE_V"}]}`), nil
+		case c.Args[1] == "list":
+			return []byte(`{"items":[{"id":"I1","state":"Active"}],"folders":[]}`), nil
+		case c.Args[1] == "view":
+			if arg(c, "--share-id") != "SHARE_V" {
+				return nil, errors.New("no share id")
+			}
+			return view("I1", "t", `"Note"`), nil
+		}
+		return nil, errors.New("unexpected")
+	}}
+	if _, err := NewClient(r, "tok", "", t.TempDir()).Read(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
