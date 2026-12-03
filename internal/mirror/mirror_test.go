@@ -65,6 +65,7 @@ type fakeTarget struct {
 	post *bitwarden.Inventory
 
 	openErr, importErr, deleteItemsErr, exportErr, closeErr error
+	exportPartial                                           bool // write a partial file before failing
 
 	imported         int
 	importPath       string
@@ -146,6 +147,9 @@ func (f *fakeTarget) Export(_ context.Context, path, password string) error {
 	f.rec.add("bw.export")
 	f.exportPath, f.exportPassword = path, password
 	if f.exportErr != nil {
+		if f.exportPartial {
+			os.WriteFile(path, []byte(`{"encr`), 0o600)
+		}
 		return f.exportErr
 	}
 	return os.WriteFile(path, []byte(`{"encrypted":true}`), 0o600)
@@ -275,13 +279,16 @@ func requireStep(t *testing.T, err error, step string) {
 
 func requireFailureAlert(t *testing.T, n *fakeNotifier, step string) notify.Message {
 	t.Helper()
-	if len(n.sent) != 1 {
-		t.Fatalf("want 1 alert, got %d: %+v", len(n.sent), n.sent)
+	var fails []notify.Message
+	for _, m := range n.sent {
+		if m.Priority == 8 {
+			fails = append(fails, m)
+		}
 	}
-	m := n.sent[0]
-	if m.Priority != 8 {
-		t.Fatalf("priority = %d, want 8", m.Priority)
+	if len(fails) != 1 {
+		t.Fatalf("want 1 failure alert, got %d: %+v", len(fails), n.sent)
 	}
+	m := fails[0]
 	if !strings.Contains(m.Title+m.Body, step) {
 		t.Fatalf("alert does not name step %q: %+v", step, m)
 	}
@@ -760,5 +767,63 @@ func TestCancelledRunStillCleansUpAndAlerts(t *testing.T) {
 	requireFailureAlert(t, e.not, "verify")
 	if e.not.ctxErrs[0] != nil {
 		t.Fatalf("alert sent with cancelled ctx: %v", e.not.ctxErrs[0])
+	}
+}
+
+func forceWarnings(n *fakeNotifier) int {
+	c := 0
+	for _, m := range n.sent {
+		if m.Priority == 5 && strings.Contains(m.Title+m.Body, "FORCE_SYNC is set: safety brake disabled") {
+			c++
+		}
+	}
+	return c
+}
+
+func TestForceSyncWarnsEvenOnSuccess(t *testing.T) {
+	e := newEnv(t, 5)
+	e.s.Opts.ForceSync = true
+	if err := e.s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if forceWarnings(e.not) != 1 {
+		t.Fatalf("want one FORCE_SYNC warning, got %+v", e.not.sent)
+	}
+
+	e2 := newEnv(t, 5)
+	if err := e2.s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e2.not.sent) != 0 {
+		t.Fatalf("unforced run alerted: %+v", e2.not.sent)
+	}
+}
+
+func TestSnapshotExportFailureRemovesPartialFile(t *testing.T) {
+	e := newEnv(t, 3)
+	e.tgt.exportErr = errors.New("export broke")
+	e.tgt.exportPartial = true
+	requireStep(t, e.s.Run(context.Background()), "snapshot")
+	if e.tgt.exportPath == "" {
+		t.Fatal("export not attempted")
+	}
+	if _, err := os.Stat(e.tgt.exportPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial snapshot left behind: %v", err)
+	}
+}
+
+func TestRunDeadlineIsReportedAsTimeout(t *testing.T) {
+	e := newEnv(t, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	err := e.s.Run(ctx)
+	requireStep(t, err, "vaultwarden-open")
+	m := requireFailureAlert(t, e.not, "vaultwarden-open")
+	if !strings.Contains(m.Body, "RUN_TIMEOUT") {
+		t.Fatalf("alert does not say the run timed out: %+v", m)
+	}
+	if idx(e.rec.calls, "bw.close") < 0 || idx(e.rec.calls, "proton.logout") < 0 {
+		t.Fatalf("cleanup missing: %v", e.rec.calls)
 	}
 }

@@ -164,8 +164,12 @@ func (s *Syncer) send(ctx context.Context, m notify.Message) {
 	}
 }
 
-// fail logs, alerts and builds the StepError for a failed step.
+// fail logs, alerts and builds the StepError for a failed step. A step that
+// failed because the run deadline passed says so.
 func (s *Syncer) fail(ctx context.Context, step string, err error) *StepError {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("run timed out (RUN_TIMEOUT): %w", err)
+	}
 	se := &StepError{Step: step, Err: s.scrub(err)}
 	s.log().Error("sync failed", "step", step, "error", se.Err.Error())
 	s.send(ctx, notify.Message{
@@ -196,6 +200,17 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 	now := s.now()
 	log := s.log()
 
+	// FORCE_SYNC is meant for one run; warn on every run so a forgotten
+	// setting cannot silently disable the brake.
+	if s.Opts.ForceSync {
+		log.Warn("FORCE_SYNC is set: safety brake disabled")
+		s.send(ctx, notify.Message{
+			Title:    "pp2vw: FORCE_SYNC is set: safety brake disabled",
+			Body:     "FORCE_SYNC is set: safety brake disabled. Unset it once this run is done; use `docker exec -e FORCE_SYNC=true pp2vw pp2vw run` for a one-off run.",
+			Priority: prioWarning,
+		})
+	}
+
 	// 1. Read Proton.
 	if err := s.Source.Login(ctx); err != nil {
 		return s.fail(ctx, StepProtonRead, fmt.Errorf("login: %w", err))
@@ -220,7 +235,7 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 	prev, havePrev, err := state.Load(s.Opts.StatePath)
 	if err != nil {
 		if !s.Opts.ForceSync {
-			return s.fail(ctx, StepSafetyCheck, fmt.Errorf("cannot read previous item count (set FORCE_SYNC=true to override): %w", err))
+			return s.fail(ctx, StepSafetyCheck, fmt.Errorf("cannot read previous item count (override once with: docker exec -e FORCE_SYNC=true pp2vw pp2vw run): %w", err))
 		}
 		log.Warn("ignoring unreadable state file (forced run)", "error", s.Secrets.Scrub(err.Error()))
 		prev, havePrev = state.State{}, false
@@ -235,7 +250,7 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 		log.Info("no previous successful run: skipping item ratio check", "items", count)
 	case float64(count) < s.Opts.MinItemRatio*float64(prev.ItemCount):
 		return s.fail(ctx, StepSafetyCheck, fmt.Errorf(
-			"item count %d is below %.2f x previous %d; set FORCE_SYNC=true for one run if this is expected",
+			"item count %d is below %.2f x previous %d; if expected, run once with: docker exec -e FORCE_SYNC=true pp2vw pp2vw run",
 			count, s.Opts.MinItemRatio, prev.ItemCount))
 	}
 
@@ -387,6 +402,10 @@ func (s *Syncer) snapshot(ctx context.Context, now time.Time) error {
 	}
 	path := filepath.Join(s.Opts.SnapshotDir, snapshot.FileName(now.In(s.loc())))
 	if err := s.Target.Export(ctx, path, s.Opts.SnapshotPassword); err != nil {
+		// A partial file would count as a snapshot in Prune and push out a good one.
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			s.log().Error("could not remove partial snapshot", "error", s.Secrets.Scrub(rmErr.Error()))
+		}
 		return fmt.Errorf("export: %w", err)
 	}
 	deleted, err := snapshot.Prune(s.Opts.SnapshotDir, s.Opts.SnapshotKeep)
