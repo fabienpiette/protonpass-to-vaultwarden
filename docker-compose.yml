@@ -1,0 +1,37 @@
+# Use a DEDICATED Vaultwarden account only: after each sync the job deletes
+# everything in that account that it did not just import.
+services:
+  pp2vw:
+    image: ghcr.io/fabienpiette/protonpass-to-vaultwarden:0.1
+    restart: unless-stopped
+    # serve waits up to 5 min for a running sync plus 45 s cleanup; the default 10 s would SIGKILL mid-sync.
+    stop_grace_period: 6m
+    environment:
+      # Secrets below may instead use a *_FILE variant (e.g. BW_PASSWORD_FILE) with Docker secrets.
+      PROTON_PASS_PERSONAL_ACCESS_TOKEN: ${PROTON_PASS_PERSONAL_ACCESS_TOKEN}
+      PROTON_PASS_EXTRA_PASSWORD: ${PROTON_PASS_EXTRA_PASSWORD:-}
+      PAT_EXPIRES_AT: ${PAT_EXPIRES_AT:-}
+      PAT_EXPIRY_WARN_DAYS: "14"
+      BW_SERVER_URL: ${BW_SERVER_URL}
+      BW_CLIENTID: ${BW_CLIENTID}
+      BW_CLIENTSECRET: ${BW_CLIENTSECRET}
+      BW_PASSWORD: ${BW_PASSWORD}
+      GOTIFY_URL: ${GOTIFY_URL}
+      GOTIFY_TOKEN: ${GOTIFY_TOKEN}
+      NOTIFY_ON_SUCCESS: "false"
+      SCHEDULE: "0 3 * * *"
+      TZ: Europe/Paris
+      RUN_ON_START: "false"
+      MIN_ITEM_RATIO: "0.8"
+      FORCE_SYNC: "false"
+      SNAPSHOT_DIR: /snapshots  # empty disables snapshots
+      SNAPSHOT_PASSWORD: ${SNAPSHOT_PASSWORD}
+      SNAPSHOT_KEEP: "14"
+    volumes:
+      - pp2vw-data:/data
+      - /mnt/nas/protonpass-snapshots:/snapshots  # adjust to your NAS path
+    tmpfs:
+      - /tmp:mode=1777,size=64m  # plaintext import file never touches disk
+
+volumes:
+  pp2vw-data:

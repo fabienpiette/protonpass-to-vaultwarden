@@ -238,6 +238,9 @@ func (a *app) serve(ctx context.Context) int {
 	}.serveLoop(ctx)
 }
 
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() { os.Exit(realMain(os.Args[1:])) }
 
 func realMain(args []string) int {
@@ -264,6 +267,9 @@ func realMain(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	if cmd == "serve" || cmd == "run" {
+		a.log.Info("starting", "version", version, "command", cmd)
+	}
 	switch cmd {
 	case "run":
 		return runOnce(ctx, a.deps())
