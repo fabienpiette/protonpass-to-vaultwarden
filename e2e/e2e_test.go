@@ -94,6 +94,13 @@ func fakeVaults() []proton.Vault {
 			{ID: "e2e-custom", Title: "Custom", Type: "custom", Extra: []proton.Field{
 				{Name: "field", Value: "v", Kind: proton.FieldText}, {Name: "hidden", Value: "h", Kind: proton.FieldHidden}}},
 			{ID: "e2e-unknown", Title: "Unknown type", Type: "other", Username: "u", Password: "p"},
+			// Edge cases: an item with an empty title, and a non-custom type
+			// carrying fields flattened from Proton sections.
+			{ID: "e2e-empty-title", Title: "", Type: "login", Username: "nobody", Password: "pw-3"},
+			{ID: "e2e-wifi-sections", Title: "Wifi with sections", Type: "wifi",
+				WiFi: &proton.WiFi{SSID: "attic", Password: "wifipw2", Security: "WPA3"},
+				Extra: []proton.Field{{Name: "Router admin", Value: "adminpw", Kind: proton.FieldHidden},
+					{Name: "Location", Value: "attic", Kind: proton.FieldText}}},
 		}},
 	}
 }
