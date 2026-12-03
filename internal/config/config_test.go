@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func lookup(m map[string]string) func(string) (string, bool) {
@@ -157,5 +158,64 @@ func TestSecretValues(t *testing.T) {
 	}
 	if got := len(c.SecretValues()); got != 6 {
 		t.Fatalf("got %d", got)
+	}
+}
+
+func TestMinItemRatioRejectsNaNAndInf(t *testing.T) {
+	for _, v := range []string{"NaN", "nan", "Inf", "+Inf", "-Inf"} {
+		m := base()
+		m["MIN_ITEM_RATIO"] = v
+		if _, err := Load(lookup(m), noFiles); err == nil || !strings.Contains(err.Error(), "MIN_ITEM_RATIO") {
+			t.Errorf("%s: err=%v", v, err)
+		}
+	}
+}
+
+func TestRunTimeout(t *testing.T) {
+	c, err := Load(lookup(base()), noFiles)
+	if err != nil || c.RunTimeout != 2*time.Hour {
+		t.Fatalf("default: %v %v", c.RunTimeout, err)
+	}
+	m := base()
+	m["RUN_TIMEOUT"] = "90m"
+	if c, err := Load(lookup(m), noFiles); err != nil || c.RunTimeout != 90*time.Minute {
+		t.Fatalf("90m: %v %v", c.RunTimeout, err)
+	}
+	for _, v := range []string{"0", "0s", "-1h", "soon"} {
+		m := base()
+		m["RUN_TIMEOUT"] = v
+		if _, err := Load(lookup(m), noFiles); err == nil || !strings.Contains(err.Error(), "RUN_TIMEOUT") {
+			t.Errorf("%s: err=%v", v, err)
+		}
+	}
+}
+
+func TestAllowNonTmpfs(t *testing.T) {
+	c, _ := Load(lookup(base()), noFiles)
+	if c.AllowNonTmpfs {
+		t.Fatal("default must be false")
+	}
+	m := base()
+	m["ALLOW_NON_TMPFS"] = "true"
+	if c, err := Load(lookup(m), noFiles); err != nil || !c.AllowNonTmpfs {
+		t.Fatalf("got %v %v", c.AllowNonTmpfs, err)
+	}
+}
+
+func TestSecretValuesIncludePATParts(t *testing.T) {
+	m := base()
+	m["PROTON_PASS_PERSONAL_ACCESS_TOKEN"] = "pst_abcdef::KEYPART123::xy"
+	c, err := Load(lookup(m), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.SecretValues(), "\n")
+	for _, want := range []string{"pst_abcdef::KEYPART123::xy", "pst_abcdef", "KEYPART123"} {
+		if !strings.Contains("\n"+got+"\n", "\n"+want+"\n") {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains("\n"+got+"\n", "\nxy\n") {
+		t.Error("parts shorter than 4 chars must not be registered")
 	}
 }

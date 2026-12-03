@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -28,11 +29,23 @@ type Config struct {
 	SnapshotDir, SnapshotPassword    string
 	SnapshotKeep                     int
 	DataDir                          string
+	RunTimeout                       time.Duration // deadline for one sync run
+	AllowNonTmpfs                    bool          // unsafe: allow plaintext import files off tmpfs (local dev)
 }
 
 // SecretValues returns all non-empty secret values, for log/error redaction.
+// The PAT is also registered part by part (split on "::"), so a CLI that
+// echoes only one part is still scrubbed. Parts under 4 chars are skipped,
+// like every secret (execx.Secrets ignores them too).
 func (c Config) SecretValues() []string {
 	var out []string
+	if strings.Contains(c.ProtonToken, "::") {
+		for _, part := range strings.Split(c.ProtonToken, "::") {
+			if len(part) >= 4 {
+				out = append(out, part)
+			}
+		}
+	}
 	for _, v := range []string{c.ProtonToken, c.ProtonExtraPassword, c.BWClientID,
 		c.BWClientSecret, c.BWPassword, c.GotifyToken, c.SnapshotPassword} {
 		if v != "" {
@@ -163,7 +176,8 @@ func Load(lookupEnv func(string) (string, bool), readFile func(string) ([]byte, 
 	c.MinItemRatio = 0.8
 	if s := l.plain("MIN_ITEM_RATIO"); s != "" {
 		r, err := strconv.ParseFloat(s, 64)
-		if err != nil || r <= 0 || r > 1 {
+		// NaN fails every comparison, so it is rejected explicitly: it would disable the brake.
+		if err != nil || math.IsNaN(r) || math.IsInf(r, 0) || r <= 0 || r > 1 {
 			l.fail("MIN_ITEM_RATIO: must be a number > 0 and <= 1")
 		} else {
 			c.MinItemRatio = r
@@ -177,6 +191,17 @@ func Load(lookupEnv func(string) (string, bool), readFile func(string) ([]byte, 
 	c.SnapshotKeep = l.integer("SNAPSHOT_KEEP", 14, 1)
 	c.SnapshotPassword = l.secret("SNAPSHOT_PASSWORD", c.SnapshotDir != "")
 	c.DataDir = l.str("DATA_DIR", "/data")
+
+	c.RunTimeout = 2 * time.Hour
+	if s := l.plain("RUN_TIMEOUT"); s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil || d <= 0 {
+			l.fail("RUN_TIMEOUT: must be a Go duration > 0 (e.g. 2h, 90m)")
+		} else {
+			c.RunTimeout = d
+		}
+	}
+	c.AllowNonTmpfs = l.boolean("ALLOW_NON_TMPFS")
 
 	if len(l.missing) > 0 {
 		l.errs = append([]string{"missing required variables: " + strings.Join(l.missing, ", ")}, l.errs...)
