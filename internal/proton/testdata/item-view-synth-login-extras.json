@@ -1,0 +1,58 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_2",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "Login Extras",
+      "note": "login with extras",
+      "item_uuid": "deadbeef",
+      "content": {
+        "Login": {
+          "email": "extra@example.com",
+          "username": "extrauser",
+          "password": "s3cret-pw",
+          "urls": [
+            "https://a.example/",
+            "https://b.example/"
+          ],
+          "totp_uri": "otpauth://totp/Ex?secret=JBSWY3DPEHPK3PXP",
+          "passkeys": [
+            {
+              "credential_id": "PASSKEY_PRIVATE_MATERIAL"
+            }
+          ],
+          "autofill_urls": []
+        }
+      },
+      "extra_fields": [
+        {
+          "field_name": "Pin",
+          "content": {
+            "Hidden": "4321"
+          }
+        },
+        {
+          "field_name": "Region",
+          "content": {
+            "Text": "eu"
+          }
+        },
+        {
+          "field_name": "2FA",
+          "content": {
+            "Totp": "otpauth://totp/Ex2?secret=KRSXG5CTMVRXEZLU"
+          }
+        }
+      ],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

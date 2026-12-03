@@ -1,0 +1,11 @@
+.git
+.github
+.superpowers
+.remember
+docs
+internal/proton/testdata
+scripts
+dist
+tmp
+/pp2vw
+e2e
