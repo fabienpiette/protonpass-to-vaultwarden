@@ -1,0 +1,15 @@
+# Throwaway Vaultwarden for the end-to-end test. Never expose it.
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    restart: "no"
+    environment:
+      SIGNUPS_ALLOWED: "true"
+      DOMAIN: http://localhost:8099
+    ports:
+      - "127.0.0.1:8099:80"
+    volumes:
+      - pp2vw-e2e-data:/data
+
+volumes:
+  pp2vw-e2e-data:

@@ -2,3 +2,6 @@
 .superpowers/
 /pp2vw
 /dist
+/tmp
+e2e/.env
+e2e/.bin/
