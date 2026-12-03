@@ -28,14 +28,15 @@ type recorder struct{ calls []string }
 func (r *recorder) add(s string) { r.calls = append(r.calls, s) }
 
 type fakeSource struct {
-	rec       *recorder
-	vaults    []proton.Vault
-	loginErr  error
-	readErr   error
-	expiry    time.Time
-	expiryOK  bool
-	expiryErr error
-	logoutErr error
+	rec          *recorder
+	vaults       []proton.Vault
+	loginErr     error
+	readErr      error
+	expiry       time.Time
+	expiryOK     bool
+	expiryErr    error
+	logoutErr    error
+	logoutCtxErr error
 }
 
 func (f *fakeSource) Login(context.Context) error { f.rec.add("proton.login"); return f.loginErr }
@@ -50,7 +51,11 @@ func (f *fakeSource) TokenExpiry(context.Context) (time.Time, bool, error) {
 	f.rec.add("proton.expiry")
 	return f.expiry, f.expiryOK, f.expiryErr
 }
-func (f *fakeSource) Logout(context.Context) error { f.rec.add("proton.logout"); return f.logoutErr }
+func (f *fakeSource) Logout(ctx context.Context) error {
+	f.rec.add("proton.logout")
+	f.logoutCtxErr = ctx.Err()
+	return f.logoutErr
+}
 
 type fakeTarget struct {
 	rec *recorder
@@ -70,6 +75,8 @@ type fakeTarget struct {
 	exportPassword   string
 	inventoryCalls   int
 	tmpAliveAtVerify bool
+	afterImport      func()
+	closeCtxErr      error
 }
 
 func (f *fakeTarget) Open(context.Context) error {
@@ -77,7 +84,10 @@ func (f *fakeTarget) Open(context.Context) error {
 	f.inventoryCalls = 0 // each run starts a new session
 	return f.openErr
 }
-func (f *fakeTarget) Inventory(context.Context) (bitwarden.Inventory, error) {
+func (f *fakeTarget) Inventory(ctx context.Context) (bitwarden.Inventory, error) {
+	if err := ctx.Err(); err != nil {
+		return bitwarden.Inventory{}, err
+	}
 	f.inventoryCalls++
 	f.rec.add(fmt.Sprintf("bw.inventory#%d", f.inventoryCalls))
 	if f.inventoryCalls == 1 {
@@ -117,6 +127,9 @@ func (f *fakeTarget) Import(_ context.Context, path string) error {
 		return f.importErr
 	}
 	f.imported = len(exp.Items)
+	if f.afterImport != nil {
+		f.afterImport()
+	}
 	return nil
 }
 func (f *fakeTarget) DeleteItems(_ context.Context, ids []string) error {
@@ -137,15 +150,21 @@ func (f *fakeTarget) Export(_ context.Context, path, password string) error {
 	}
 	return os.WriteFile(path, []byte(`{"encrypted":true}`), 0o600)
 }
-func (f *fakeTarget) Close(context.Context) error { f.rec.add("bw.close"); return f.closeErr }
-
-type fakeNotifier struct {
-	sent []notify.Message
-	err  error
+func (f *fakeTarget) Close(ctx context.Context) error {
+	f.rec.add("bw.close")
+	f.closeCtxErr = ctx.Err()
+	return f.closeErr
 }
 
-func (n *fakeNotifier) Send(_ context.Context, m notify.Message) error {
+type fakeNotifier struct {
+	sent    []notify.Message
+	ctxErrs []error
+	err     error
+}
+
+func (n *fakeNotifier) Send(ctx context.Context, m notify.Message) error {
 	n.sent = append(n.sent, m)
+	n.ctxErrs = append(n.ctxErrs, ctx.Err())
 	return n.err
 }
 
@@ -717,4 +736,29 @@ func TestCloseAndLogoutAlwaysCalled(t *testing.T) {
 			t.Fatalf("state %+v", st)
 		}
 	})
+}
+
+func TestCancelledRunStillCleansUpAndAlerts(t *testing.T) {
+	e := newEnv(t, 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.tgt.afterImport = cancel // e.g. SIGTERM arrives right after import
+	err := e.s.Run(ctx)
+	requireStep(t, err, "verify")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled in chain, got %v", err)
+	}
+	if idx(e.rec.calls, "bw.deleteItems") >= 0 {
+		t.Fatalf("deleted after cancellation: %v", e.rec.calls)
+	}
+	if idx(e.rec.calls, "bw.close") < 0 || e.tgt.closeCtxErr != nil {
+		t.Fatalf("Close got cancelled ctx (%v): %v", e.tgt.closeCtxErr, e.rec.calls)
+	}
+	if idx(e.rec.calls, "proton.logout") < 0 || e.src.logoutCtxErr != nil {
+		t.Fatalf("Logout got cancelled ctx (%v): %v", e.src.logoutCtxErr, e.rec.calls)
+	}
+	requireFailureAlert(t, e.not, "verify")
+	if e.not.ctxErrs[0] != nil {
+		t.Fatalf("alert sent with cancelled ctx: %v", e.not.ctxErrs[0])
+	}
 }

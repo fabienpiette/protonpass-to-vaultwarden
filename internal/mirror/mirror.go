@@ -47,6 +47,16 @@ const (
 	prioSuccess = 2
 )
 
+// cleanupTimeout bounds cleanup calls and alerts, which run detached from the
+// run context so a cancelled run still logs out and reports its failure.
+const cleanupTimeout = 30 * time.Second
+
+// detached returns a context that keeps ctx values but ignores its
+// cancellation, bounded by cleanupTimeout.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
+
 // Source reads Proton Pass.
 type Source interface {
 	Login(ctx context.Context) error
@@ -147,7 +157,9 @@ func (s *Syncer) send(ctx context.Context, m notify.Message) {
 	if s.Notifier == nil {
 		return
 	}
-	if err := s.Notifier.Send(ctx, m); err != nil {
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	if err := s.Notifier.Send(dctx, m); err != nil {
 		s.log().Error("notification failed", "title", m.Title, "error", s.Secrets.Scrub(err.Error()))
 	}
 }
@@ -189,7 +201,9 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 		return s.fail(ctx, StepProtonRead, fmt.Errorf("login: %w", err))
 	}
 	defer func() {
-		if err := s.Source.Logout(ctx); err != nil {
+		dctx, cancel := detached(ctx)
+		defer cancel()
+		if err := s.Source.Logout(dctx); err != nil {
 			*cleanup = append(*cleanup, fmt.Errorf("proton logout: %w", err))
 		}
 	}()
@@ -330,7 +344,9 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 }
 
 func (s *Syncer) closeTarget(ctx context.Context) []error {
-	if err := s.Target.Close(ctx); err != nil {
+	dctx, cancel := detached(ctx)
+	defer cancel()
+	if err := s.Target.Close(dctx); err != nil {
 		return []error{fmt.Errorf("vaultwarden close: %w", err)}
 	}
 	return nil
