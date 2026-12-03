@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "SYNTHETIC_ITEM_ID_1",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID",
+      "state": "Active",
+      "flags": [
+        "ItemHasFiles",
+        "ItemHasHadFiles"
+      ],
+      "create_time": "2026-12-03T14:06:58",
+      "modify_time": "2026-12-03T14:06:58",
+      "last_use_time": null,
+      "title": "Foo",
+      "item_type": "login"
+    }
+  ],
+  "folders": []
+}

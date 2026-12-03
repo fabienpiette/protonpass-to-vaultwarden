@@ -1,0 +1,9 @@
+{
+  "vaults": [
+    {
+      "name": "pp2vw-fixtures",
+      "vault_id": "SYNTHETIC_VAULT_ID",
+      "share_id": "SYNTHETIC_SHARE_ID"
+    }
+  ]
+}

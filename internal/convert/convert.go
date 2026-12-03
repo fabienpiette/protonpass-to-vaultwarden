@@ -29,6 +29,7 @@ var identityMap = map[string]func(*bitwarden.Identity) *string{
 	"email":                func(i *bitwarden.Identity) *string { return &i.Email },
 	"phoneNumber":          func(i *bitwarden.Identity) *string { return &i.Phone },
 	"company":              func(i *bitwarden.Identity) *string { return &i.Company },
+	"organization":         func(i *bitwarden.Identity) *string { return &i.Company },
 	"username":             func(i *bitwarden.Identity) *string { return &i.Username },
 	"streetAddress":        func(i *bitwarden.Identity) *string { return &i.Address1 },
 	"address1":             func(i *bitwarden.Identity) *string { return &i.Address1 },

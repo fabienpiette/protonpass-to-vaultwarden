@@ -1,0 +1,14 @@
+Personal Access Token operations
+
+Usage: pass-cli personal-access-token <COMMAND>
+
+Commands:
+  create  Create a new personal access token
+  list    List all personal access tokens
+  delete  Delete a personal access token
+  renew   Renew a personal access token
+  access  Manage personal access token access
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

@@ -1,0 +1,113 @@
+{
+  "items": [
+    {
+      "id": "SYNTHETIC_ITEM_ID_1",
+      "title": "Foo",
+      "item_type": "login",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_2",
+      "title": "Login Extras",
+      "item_type": "login",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_3",
+      "title": "A Note",
+      "item_type": "note",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_4",
+      "title": "An Alias",
+      "item_type": "alias",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_5",
+      "title": "A Card",
+      "item_type": "credit_card",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_6",
+      "title": "An Identity",
+      "item_type": "identity",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_7",
+      "title": "An SSH Key",
+      "item_type": "ssh_key",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_8",
+      "title": "A WiFi",
+      "item_type": "wifi",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_9",
+      "title": "A Custom",
+      "item_type": "custom",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_10",
+      "title": "Future Type",
+      "item_type": "quantum_key",
+      "state": "Active",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_11",
+      "title": "In Folder",
+      "item_type": "login",
+      "state": "Active",
+      "folder_id": "SYNTHETIC_FOLDER_CHILD",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    },
+    {
+      "id": "SYNTHETIC_ITEM_ID_12",
+      "title": "Trashed",
+      "item_type": "login",
+      "state": "Trashed",
+      "share_id": "SYNTHETIC_SHARE_ID",
+      "vault_id": "SYNTHETIC_VAULT_ID"
+    }
+  ],
+  "folders": [
+    {
+      "folder_id": "SYNTHETIC_FOLDER_PARENT",
+      "name": "Parent",
+      "parent_folder_id": null
+    },
+    {
+      "folder_id": "SYNTHETIC_FOLDER_CHILD",
+      "name": "Child",
+      "parent_folder_id": "SYNTHETIC_FOLDER_PARENT"
+    }
+  ]
+}

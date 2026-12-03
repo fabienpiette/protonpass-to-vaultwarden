@@ -1,0 +1,65 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_1",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "Foo",
+      "note": "Foo Bar",
+      "item_uuid": "f3de960b",
+      "content": {
+        "Login": {
+          "email": "ffo@bar.com",
+          "username": "",
+          "password": "foobar1234",
+          "urls": [
+            "https://foo.bar/"
+          ],
+          "totp_uri": "",
+          "passkeys": [],
+          "autofill_urls": [
+            {
+              "url": "https://foo.bar/",
+              "mode": "Default"
+            }
+          ]
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [
+      "ItemHasFiles",
+      "ItemHasHadFiles"
+    ],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": [
+    {
+      "id": "SYNTHETIC_ATTACHMENT_ID_1",
+      "size": 17444,
+      "encryption_version": 2,
+      "content": {
+        "name": "claude-ai-icon.png",
+        "mime_type": "image/png"
+      },
+      "chunks": [
+        {
+          "chunk_id": "SYNTHETIC_CHUNK_ID_1",
+          "index": 0,
+          "size": 17444
+        }
+      ],
+      "encrypted_file_key": [
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ]
+}
