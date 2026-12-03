@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,4 +88,54 @@ func TestHealthCommand(t *testing.T) {
 		t.Fatalf("stale: %d", code)
 	}
 	os.Remove(sp)
+}
+
+func testScheduler(job func(context.Context), grace, post time.Duration) scheduler {
+	return scheduler{
+		Schedule: "0 0 1 1 *", Location: time.UTC, RunOnStart: true, Job: job,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Grace: grace, PostCancel: post,
+	}
+}
+
+func TestServeStopDuringBootRunWaits(t *testing.T) {
+	started := make(chan struct{})
+	var finished atomic.Bool
+	job := func(ctx context.Context) {
+		close(started)
+		time.Sleep(150 * time.Millisecond)
+		finished.Store(true)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	done := make(chan int)
+	go func() { done <- testScheduler(job, 2*time.Second, time.Second).serveLoop(stop) }()
+	<-started
+	cancel()
+	<-done
+	if !finished.Load() {
+		t.Fatal("serveLoop returned before the boot run finished")
+	}
+}
+
+func TestServeCancelsAfterGraceThenWaitsForCleanup(t *testing.T) {
+	started := make(chan struct{})
+	var cleaned atomic.Bool
+	job := func(ctx context.Context) {
+		close(started)
+		<-ctx.Done() // ignores nothing until cancelled; then slow cleanup
+		time.Sleep(150 * time.Millisecond)
+		cleaned.Store(true)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	done := make(chan int)
+	t0 := time.Now()
+	go func() { done <- testScheduler(job, 100*time.Millisecond, 2*time.Second).serveLoop(stop) }()
+	<-started
+	cancel()
+	<-done
+	if !cleaned.Load() {
+		t.Fatal("serveLoop returned before post-cancel cleanup finished")
+	}
+	if time.Since(t0) < 100*time.Millisecond {
+		t.Fatal("cancelled before grace period elapsed")
+	}
 }

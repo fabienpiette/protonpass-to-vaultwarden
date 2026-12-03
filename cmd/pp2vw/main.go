@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -158,35 +159,83 @@ func (a *app) check(ctx context.Context) int {
 	return exitOK
 }
 
-func (a *app) serve(ctx context.Context) int {
-	// Runs use their own context so SIGTERM lets an in-progress run finish.
+// Shutdown timings for serve.
+const (
+	postCancelWait = 45 * time.Second // longer than mirror's 30 s detached cleanup
+)
+
+// scheduler holds what serveLoop needs; tests use short durations.
+type scheduler struct {
+	Schedule   string
+	Location   *time.Location
+	RunOnStart bool
+	Job        func(ctx context.Context)
+	Log        *slog.Logger
+	Grace      time.Duration // wait for running jobs after stop before cancelling
+	PostCancel time.Duration // extra wait after cancelling, for detached cleanup
+}
+
+// serveLoop runs the cron scheduler until stop is done, then waits for running
+// jobs (cron-started and the boot run) up to Grace, cancels them, and waits up
+// to PostCancel more so their cleanup can finish.
+func (sc scheduler) serveLoop(stop context.Context) int {
+	// Runs use their own context so a stop lets an in-progress run finish.
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 
-	c := cron.New(cron.WithLocation(a.cfg.Location))
-	job := func() {
-		if code := runOnce(runCtx, a.deps()); code != exitOK {
-			a.log.Warn("scheduled run did not succeed", "exit", code)
-		}
+	var wg sync.WaitGroup
+	tracked := func() {
+		wg.Add(1)
+		defer wg.Done()
+		sc.Job(runCtx)
 	}
-	if _, err := c.AddFunc(a.cfg.Schedule, job); err != nil {
-		a.log.Error("invalid schedule", "err", err.Error())
+	c := cron.New(cron.WithLocation(sc.Location))
+	if _, err := c.AddFunc(sc.Schedule, tracked); err != nil {
+		sc.Log.Error("invalid schedule", "err", err.Error())
 		return exitConfig
 	}
 	c.Start()
-	a.log.Info("scheduler started", "schedule", a.cfg.Schedule, "tz", a.cfg.Location.String())
-	if a.cfg.RunOnStart {
-		go job()
+	sc.Log.Info("scheduler started", "schedule", sc.Schedule, "tz", sc.Location.String())
+	if sc.RunOnStart {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sc.Job(runCtx)
+		}()
 	}
-	<-ctx.Done()
-	a.log.Info("shutting down, waiting for running sync")
+	<-stop.Done()
+	sc.Log.Info("shutting down, waiting for running sync")
+	idle := make(chan struct{})
+	go func() {
+		<-c.Stop().Done()
+		wg.Wait()
+		close(idle)
+	}()
 	select {
-	case <-c.Stop().Done():
-	case <-time.After(shutdownWait):
-		a.log.Warn("shutdown wait expired, cancelling run")
-		cancelRun()
+	case <-idle:
+		return exitOK
+	case <-time.After(sc.Grace):
+	}
+	sc.Log.Warn("shutdown wait expired, cancelling run")
+	cancelRun()
+	select {
+	case <-idle:
+	case <-time.After(sc.PostCancel):
+		sc.Log.Error("run did not finish after cancellation")
 	}
 	return exitOK
+}
+
+func (a *app) serve(ctx context.Context) int {
+	return scheduler{
+		Schedule: a.cfg.Schedule, Location: a.cfg.Location, RunOnStart: a.cfg.RunOnStart,
+		Log: a.log, Grace: shutdownWait, PostCancel: postCancelWait,
+		Job: func(runCtx context.Context) {
+			if code := runOnce(runCtx, a.deps()); code != exitOK {
+				a.log.Warn("scheduled run did not succeed", "exit", code)
+			}
+		},
+	}.serveLoop(ctx)
 }
 
 func main() { os.Exit(realMain(os.Args[1:])) }
