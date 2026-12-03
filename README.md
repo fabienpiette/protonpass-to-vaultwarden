@@ -55,6 +55,7 @@ An overlapping run exits immediately with "sync already running".
 | `FORCE_SYNC` | `false` | skip the ratio check; set for one run when a large drop is expected |
 | `SNAPSHOT_DIR` | `/snapshots` | empty disables snapshots |
 | `SNAPSHOT_KEEP` | `14` | |
+| `NODE_EXTRA_CA_CERTS` | | path to a CA bundle that `bw` should trust, for a Vaultwarden behind a private CA (passed through to every `bw` call; TLS verification is never disabled) |
 
 ### Secrets
 
@@ -92,10 +93,10 @@ Capture parser fixtures from a throwaway Proton vault of fake items with `script
 
 Runs the real sync against a throwaway local Vaultwarden, using the same `bw` binary as the image.
 
-1. `docker compose -f e2e/docker-compose.e2e.yml up -d` (listens on `127.0.0.1:8099` only).
-2. Open <http://localhost:8099>, register `e2e@example.test`, then Account settings > Security > Keys > View API key.
+1. `e2e/certs.sh` (self-signed CA and localhost cert into `e2e/.certs/`, gitignored), then `docker compose -f e2e/docker-compose.e2e.yml up -d` (HTTPS on `127.0.0.1:8099` only; Bitwarden clients reject plain HTTP).
+2. Open <https://localhost:8099>, accept the self-signed certificate warning (or import `e2e/.certs/ca.pem`), register `e2e@example.test`, then Account settings > Security > Keys > View API key.
 3. `cp e2e/.env.example e2e/.env` and fill in `E2E_BW_CLIENTID`, `E2E_BW_CLIENTSECRET`, `E2E_BW_PASSWORD` (the master password). `e2e/.env` is gitignored.
-4. `e2e/bw.sh` builds `pp2vw:dev` and extracts its `bw` to `e2e/.bin/` (gitignored). Or set `E2E_BW_BIN`.
+4. `e2e/bw.sh` builds `pp2vw:dev` and extracts its `bw` to `e2e/.bin/` (gitignored). Or set `E2E_BW_BIN`. The test points `NODE_EXTRA_CA_CERTS` at `e2e/.certs/ca.pem` unless already set.
 5. `go test -tags e2e ./e2e/... -v`
 
 The test skips when the credentials are unset. It deletes everything in the e2e account.

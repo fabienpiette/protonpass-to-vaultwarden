@@ -291,3 +291,29 @@ func TestCloseAttemptsLogoutAfterLockError(t *testing.T) {
 		t.Fatalf("calls = %d", len(fr.calls))
 	}
 }
+
+func TestExtraCAPassthrough(t *testing.T) {
+	t.Setenv("NODE_EXTRA_CA_CERTS", "/ca/ca.pem")
+	c, fr := openClient(t)
+	if _, err := c.Inventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i, call := range fr.calls {
+		if call.Env["NODE_EXTRA_CA_CERTS"] != "/ca/ca.pem" {
+			t.Errorf("call %d missing NODE_EXTRA_CA_CERTS", i)
+		}
+	}
+}
+
+func TestExtraCAAbsentWhenUnset(t *testing.T) {
+	t.Setenv("NODE_EXTRA_CA_CERTS", "")
+	c, fr := openClient(t)
+	if _, err := c.Inventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i, call := range fr.calls {
+		if _, ok := call.Env["NODE_EXTRA_CA_CERTS"]; ok {
+			t.Errorf("call %d has NODE_EXTRA_CA_CERTS", i)
+		}
+	}
+}

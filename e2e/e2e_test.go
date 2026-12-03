@@ -149,7 +149,14 @@ func TestSyncAgainstVaultwarden(t *testing.T) {
 	}
 	server := os.Getenv("E2E_BW_SERVER_URL")
 	if server == "" {
-		server = "http://localhost:8099"
+		server = "https://localhost:8099"
+	}
+	if os.Getenv("NODE_EXTRA_CA_CERTS") == "" {
+		ca, err := filepath.Abs(filepath.Join(".certs", "ca.pem"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("NODE_EXTRA_CA_CERTS", ca) // trust the e2e CA; TLS verification stays on
 	}
 	bwBin := os.Getenv("E2E_BW_BIN")
 	if bwBin == "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/execx"
@@ -49,6 +50,11 @@ func (c *Client) run(ctx context.Context, extraEnv map[string]string, args ...st
 	env := map[string]string{
 		"BW_NOINTERACTION":         "true",
 		"BITWARDENCLI_APPDATA_DIR": c.appDataDir,
+	}
+	// Trust an extra CA (e.g. Vaultwarden behind a private CA); the Runner
+	// only forwards PATH/HOME/TZ otherwise.
+	if ca := os.Getenv("NODE_EXTRA_CA_CERTS"); ca != "" {
+		env["NODE_EXTRA_CA_CERTS"] = ca
 	}
 	if c.session != "" {
 		env["BW_SESSION"] = c.session

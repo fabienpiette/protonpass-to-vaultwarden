@@ -5,3 +5,4 @@
 /tmp
 e2e/.env
 e2e/.bin/
+e2e/.certs/
