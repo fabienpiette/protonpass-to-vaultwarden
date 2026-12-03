@@ -107,30 +107,28 @@ else
   pass-cli info > "$W/info.txt" 2>&1 || echo "!! pass-cli info failed" >&2
 fi
 
-echo ">> pat list (best effort)" >&2
-if ! pass-cli pat list --output json > "$W/pat-list.json" 2>"$W/pat-list.err"; then
-  echo "!! 'pat list' failed: $(head -c 300 "$W/pat-list.err")" >&2
-  rm -f "$W/pat-list.json"
-  pass-cli pat --help > "$W/pat-help.txt" 2>&1 || true
-  echo "   saved pat-help.txt for manual follow-up" >&2
-fi
-rm -f "$W/pat-list.err"
+# NOTE: PAT sessions cannot list PATs ("Cannot manage or act on personal access tokens
+# while logged in with a personal access token"), so there is no pat-list capture.
+# Token expiry must come from elsewhere (info output or config); decided from info.json later.
+pass-cli pat --help > "$W/pat-help.txt" 2>&1 || true
 
 # Redaction (best effort): token value everywhere, identity-like keys in info/pat outputs.
 echo ">> redacting" >&2
 tok="${PROTON_PASS_PERSONAL_ACCESS_TOKEN}"
 tok_secret="${tok##*::}"
+# Literal (non-regex) replace of $1 by REDACTED in file $2.
+redact_literal() {
+  local s="$1" file="$2"
+  [[ -n "$s" ]] || return 0
+  if ! TMPS="$s" perl -0pi -e 's/\Q$ENV{TMPS}\E/REDACTED/g' "$file" 2>/dev/null; then
+    TMPS="$s" awk 'BEGIN{s=ENVIRON["TMPS"]} {while((i=index($0,s))>0)$0=substr($0,1,i-1) "REDACTED" substr($0,i+length(s)); print}' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+  fi
+}
 for f in "$W"/*; do
-  python_free_replace() { # literal replace without regex/sed delimiter pitfalls
-    local s="$1" file="$2"
-    [[ -n "$s" ]] || return 0
-    TMPS="$s" perl -0pi -e 's/\Q$ENV{TMPS}\E/REDACTED/g' "$file" 2>/dev/null || \
-      TMPS="$s" awk 'BEGIN{s=ENVIRON["TMPS"]} {while((i=index($0,s))>0)$0=substr($0,1,i-1) "REDACTED" substr($0,i+length(s)); print}' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-  }
-  python_free_replace "$tok" "$f"
-  python_free_replace "$tok_secret" "$f"
+  redact_literal "$tok" "$f"
+  redact_literal "$tok_secret" "$f"
   case "$(basename "$f")" in
-    info.json|pat-list.json)
+    info.json)
       jq 'walk(if type=="object" then with_entries(
             if (.key | test("user|account|email|mail|address|^id$|_id$|Id$"; "i")) and (.value|type)!="object" and (.value|type)!="array"
             then .value = "REDACTED" else . end) else . end)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
