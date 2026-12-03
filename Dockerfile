@@ -30,9 +30,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/pp2vw /usr/local/bin/pp2vw
 RUN install -d -o 10001 -g 10001 -m 0700 /data /snapshots
-USER 10001
+USER 10001:10001
 # fs key provider: no OS keyring in a container (see docs/pass-cli-notes.md)
 ENV DATA_DIR=/data HOME=/data PROTON_PASS_KEY_PROVIDER=fs
-HEALTHCHECK --interval=10m CMD ["pp2vw","health"]
+# Unhealthy until the first successful sync, then whenever the last success is > 26 h old.
+HEALTHCHECK --interval=10m --start-period=10m CMD ["pp2vw","health"]
 ENTRYPOINT ["pp2vw"]
 CMD ["serve"]

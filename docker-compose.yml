@@ -3,6 +3,7 @@
 services:
   pp2vw:
     image: ghcr.io/fabienpiette/protonpass-to-vaultwarden:0.1
+    container_name: pp2vw  # README commands use `docker exec pp2vw ...`
     restart: unless-stopped
     # serve waits up to 5 min for a running sync plus 45 s cleanup; the default 10 s would SIGKILL mid-sync.
     stop_grace_period: 6m
@@ -23,15 +24,17 @@ services:
       TZ: Europe/Paris
       RUN_ON_START: "false"
       MIN_ITEM_RATIO: "0.8"
-      FORCE_SYNC: "false"
+      # FORCE_SYNC is deliberately not set here: a forgotten value would disable the
+      # safety brake on every run. For one run: docker exec -e FORCE_SYNC=true pp2vw pp2vw run
+      RUN_TIMEOUT: "2h"  # a hung run is cancelled and alerted after this
       SNAPSHOT_DIR: /snapshots  # empty disables snapshots
       SNAPSHOT_PASSWORD: ${SNAPSHOT_PASSWORD}
       SNAPSHOT_KEEP: "14"
     volumes:
-      - pp2vw-data:/data
+      - pp2vw-data:/data  # a bind mount instead must be owned by 10001:10001
       - /mnt/nas/protonpass-snapshots:/snapshots  # adjust to your NAS path
     tmpfs:
-      - /tmp:mode=1777,size=64m  # plaintext import file never touches disk
+      - /tmp:mode=1777,size=64m  # required: plaintext import file and pass-cli session never touch disk
 
 volumes:
   pp2vw-data:

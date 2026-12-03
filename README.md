@@ -23,16 +23,17 @@ After each verified import the job deletes **everything** in that account that i
 1. **Vaultwarden**: create a dedicated account, then create an API key (Account settings > Security > Keys > View API key) to get `BW_CLIENTID` and `BW_CLIENTSECRET`. `BW_PASSWORD` is the account master password.
 2. **Proton**: create a personal access token with viewer access on **every** vault you want mirrored (vaults without access are silently absent). Optionally set `PROTON_PASS_EXTRA_PASSWORD`.
 3. **Gotify**: create an application and note its token.
-4. **Deploy**: create a Portainer stack from [`docker-compose.yml`](docker-compose.yml) and fill in the variables. Set `RUN_ON_START=true` for the first run.
-
-Verify the configuration and trigger a run:
+4. **Deploy**: create a Portainer stack from [`docker-compose.yml`](docker-compose.yml) and fill in the variables. Keep `RUN_ON_START=false` for now. The compose file sets `container_name: pp2vw`, which the commands below rely on.
+5. **Check, then run once**: verify both logins, then trigger the first sync by hand (or set `RUN_ON_START=true` and redeploy instead of the second command):
 
 ```
 docker exec pp2vw pp2vw check
 docker exec pp2vw pp2vw run
 ```
 
-An overlapping run exits immediately with "sync already running".
+`check`, `run` and scheduled runs share one lock: while a sync is running, `check` and `run` exit immediately (exit code 3) with "sync already running", and a scheduled run that finds the lock held sends a Gotify warning ("previous run still in progress"). A run that exceeds `RUN_TIMEOUT` is stopped and alerted as a failure.
+
+The container is reported "unhealthy" until the first successful sync (after a 10-minute start period), and again whenever the last successful sync is older than 26 hours.
 
 ### Configuration
 
@@ -52,10 +53,22 @@ An overlapping run exits immediately with "sync already running".
 | `RUN_ON_START` | `false` | |
 | `NOTIFY_ON_SUCCESS` | `false` | |
 | `MIN_ITEM_RATIO` | `0.8` | abort if Proton returns fewer than this ratio of the previous item count |
-| `FORCE_SYNC` | `false` | skip the ratio check; set for one run when a large drop is expected |
+| `FORCE_SYNC` | `false` | skip the ratio check. Do not set it in the stack: use it for one run only, see below. Every run with it set sends a Gotify warning |
+| `RUN_TIMEOUT` | `2h` | Go duration (`90m`, `3h`), must be > 0. A run still going after this is cancelled, cleaned up and alerted as a failure. 2 h covers about 1000 items |
+| `ALLOW_NON_TMPFS` | `false` | UNSAFE, local development only: lets `run`/`serve` start when `/tmp` is not a tmpfs, so plaintext can reach disk |
 | `SNAPSHOT_DIR` | `/snapshots` | empty disables snapshots |
 | `SNAPSHOT_KEEP` | `14` | |
 | `NODE_EXTRA_CA_CERTS` | | path to a CA bundle that `bw` should trust, for a Vaultwarden behind a private CA (passed through to every `bw` call; TLS verification is never disabled) |
+
+### Expected large drop: one-off `FORCE_SYNC`
+
+If you deleted many items on purpose, the ratio check aborts the next sync. Run one forced sync without touching the stack, so the override cannot be forgotten:
+
+```
+docker exec -e FORCE_SYNC=true pp2vw pp2vw run
+```
+
+`FORCE_SYNC` still refuses an empty Proton result, and it sends a Gotify warning ("FORCE_SYNC is set: safety brake disabled") even when the run succeeds.
 
 ### Secrets
 
@@ -65,9 +78,10 @@ Pass secrets as plain environment variables (for example through Portainer), or 
 
 - `stop_grace_period: 6m` is required: on shutdown the job waits up to 5 minutes for a running sync plus 45 seconds of cleanup. Docker's default 10 seconds would SIGKILL it mid-sync.
 - The `/snapshots` folder (for example on a NAS) must be writable by uid 10001: `chown 10001:10001 /mnt/nas/protonpass-snapshots`. The container runs as that non-root user.
-- `/tmp` is a tmpfs so the plaintext import file never touches disk; it is deleted right after import.
+- `/tmp` must be a tmpfs (the compose file mounts one): the plaintext import file and the `pass-cli` session (its key is a file with the `fs` key provider) live there and never touch disk. `run` and `serve` refuse to start (exit code 2) if `/tmp` is not a tmpfs, unless `ALLOW_NON_TMPFS=true` (unsafe, for local development only).
+- `/data` holds the run state, lock and `bw` data (encrypted vault cache; `bw` logs out after every run). The compose file uses a named volume. If you bind-mount a host folder instead, it must be owned by uid 10001: `chown 10001:10001 /path/to/pp2vw-data`.
 - The snapshot password is passed on the `bw export` command line inside the container (`bw` has no environment alternative), so it is visible in the container's process list during the export. This is acceptable because the container is single-purpose.
-- Health: the container is unhealthy when the last successful sync is older than 26 hours.
+- Health: the container is unhealthy until the first successful sync (10-minute start period) and whenever the last successful sync is older than 26 hours.
 
 ## Renewing the Proton token
 
