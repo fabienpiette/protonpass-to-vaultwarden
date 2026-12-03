@@ -22,26 +22,26 @@ type Report struct {
 // identityMap maps Proton identity field names to Bitwarden identity
 // setters. Extend it when new real-world field names show up; anything not
 // listed becomes a text custom field.
-var identityMap = map[string]func(*bitwarden.Identity, string){
-	"firstName":            func(i *bitwarden.Identity, v string) { i.FirstName = v },
-	"middleName":           func(i *bitwarden.Identity, v string) { i.MiddleName = v },
-	"lastName":             func(i *bitwarden.Identity, v string) { i.LastName = v },
-	"email":                func(i *bitwarden.Identity, v string) { i.Email = v },
-	"phoneNumber":          func(i *bitwarden.Identity, v string) { i.Phone = v },
-	"company":              func(i *bitwarden.Identity, v string) { i.Company = v },
-	"username":             func(i *bitwarden.Identity, v string) { i.Username = v },
-	"streetAddress":        func(i *bitwarden.Identity, v string) { i.Address1 = v },
-	"address1":             func(i *bitwarden.Identity, v string) { i.Address1 = v },
-	"address2":             func(i *bitwarden.Identity, v string) { i.Address2 = v },
-	"address3":             func(i *bitwarden.Identity, v string) { i.Address3 = v },
-	"city":                 func(i *bitwarden.Identity, v string) { i.City = v },
-	"stateOrProvince":      func(i *bitwarden.Identity, v string) { i.State = v },
-	"zipOrPostalCode":      func(i *bitwarden.Identity, v string) { i.PostalCode = v },
-	"countryOrRegion":      func(i *bitwarden.Identity, v string) { i.Country = v },
-	"socialSecurityNumber": func(i *bitwarden.Identity, v string) { i.SSN = v },
-	"passportNumber":       func(i *bitwarden.Identity, v string) { i.PassportNumber = v },
-	"licenseNumber":        func(i *bitwarden.Identity, v string) { i.LicenseNumber = v },
-	"title":                func(i *bitwarden.Identity, v string) { i.Title = v },
+var identityMap = map[string]func(*bitwarden.Identity) *string{
+	"firstName":            func(i *bitwarden.Identity) *string { return &i.FirstName },
+	"middleName":           func(i *bitwarden.Identity) *string { return &i.MiddleName },
+	"lastName":             func(i *bitwarden.Identity) *string { return &i.LastName },
+	"email":                func(i *bitwarden.Identity) *string { return &i.Email },
+	"phoneNumber":          func(i *bitwarden.Identity) *string { return &i.Phone },
+	"company":              func(i *bitwarden.Identity) *string { return &i.Company },
+	"username":             func(i *bitwarden.Identity) *string { return &i.Username },
+	"streetAddress":        func(i *bitwarden.Identity) *string { return &i.Address1 },
+	"address1":             func(i *bitwarden.Identity) *string { return &i.Address1 },
+	"address2":             func(i *bitwarden.Identity) *string { return &i.Address2 },
+	"address3":             func(i *bitwarden.Identity) *string { return &i.Address3 },
+	"city":                 func(i *bitwarden.Identity) *string { return &i.City },
+	"stateOrProvince":      func(i *bitwarden.Identity) *string { return &i.State },
+	"zipOrPostalCode":      func(i *bitwarden.Identity) *string { return &i.PostalCode },
+	"countryOrRegion":      func(i *bitwarden.Identity) *string { return &i.Country },
+	"socialSecurityNumber": func(i *bitwarden.Identity) *string { return &i.SSN },
+	"passportNumber":       func(i *bitwarden.Identity) *string { return &i.PassportNumber },
+	"licenseNumber":        func(i *bitwarden.Identity) *string { return &i.LicenseNumber },
+	"title":                func(i *bitwarden.Identity) *string { return &i.Title },
 }
 
 // Convert builds a Bitwarden import file from Proton vaults.
@@ -128,6 +128,9 @@ func convertItem(it proton.Item) (bitwarden.Item, bool) {
 		}
 		out.Type = bitwarden.TypeLogin
 		out.Login = &bitwarden.Login{Username: user, Password: it.Password, TOTP: it.TOTP, URIs: uris(it.URLs)}
+		if it.Username != "" && it.Email != "" && it.Username != it.Email {
+			fields = append(fields, bitwarden.Field{Name: "Email", Value: it.Email, Type: bitwarden.FieldText})
+		}
 		addExtra()
 	case "alias":
 		out.Type = bitwarden.TypeLogin
@@ -243,18 +246,29 @@ func identity(m map[string]string) (*bitwarden.Identity, []bitwarden.Field) {
 	var rest []bitwarden.Field
 	for _, k := range keys {
 		v := m[k]
-		if k == "fullName" {
+		if k == "fullName" || v == "" {
+			continue // fullName handled below; empty values carry nothing
+		}
+		target, ok := identityMap[k]
+		if !ok {
+			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldText})
 			continue
 		}
-		if set, ok := identityMap[k]; ok {
-			set(id, v)
-		} else if v != "" {
+		dst := target(id)
+		if *dst == "" || *dst == v {
+			*dst = v
+		} else {
+			// two aliases hold different values for one field: keep the first
 			rest = append(rest, bitwarden.Field{Name: k, Value: v, Type: bitwarden.FieldText})
 		}
 	}
-	if full := strings.TrimSpace(m["fullName"]); full != "" && id.FirstName == "" && id.LastName == "" {
-		first, last, _ := strings.Cut(full, " ")
-		id.FirstName, id.LastName = first, strings.TrimSpace(last)
+	if full := strings.TrimSpace(m["fullName"]); full != "" {
+		if id.FirstName == "" && id.LastName == "" {
+			first, last, _ := strings.Cut(full, " ")
+			id.FirstName, id.LastName = first, strings.TrimSpace(last)
+		} else {
+			rest = append(rest, bitwarden.Field{Name: "fullName", Value: m["fullName"], Type: bitwarden.FieldText})
+		}
 	}
 	return id, rest
 }

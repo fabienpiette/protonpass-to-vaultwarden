@@ -65,6 +65,11 @@ func TestLoginMapping(t *testing.T) {
 			if got.Type != bitwarden.TypeLogin || got.Login == nil {
 				t.Fatalf("not a login: %+v", got)
 			}
+			if c.name == "username wins" {
+				wantField(t, got, "Email", "bob@example.com", bitwarden.FieldText)
+			} else if _, ok := field(got, "Email"); ok {
+				t.Errorf("unexpected Email field")
+			}
 			if got.Login.Username != c.user || got.Login.Password != c.in.Password || got.Login.TOTP != c.totp {
 				t.Errorf("login = %+v", got.Login)
 			}
@@ -178,8 +183,9 @@ func TestIdentityMapping(t *testing.T) {
 				t.Fatalf("%+v", got)
 			}
 			c.check(t, *got.Identity)
-			if _, ok := field(got, "fullName"); ok {
-				t.Errorf("fullName must not become a field")
+			_, has := field(got, "fullName")
+			if want := c.name == "first/last win over fullName"; has != want {
+				t.Errorf("fullName field present=%v, want %v", has, want)
 			}
 		})
 	}
@@ -327,5 +333,24 @@ func TestReportCountsAndEmptyInput(t *testing.T) {
 	raw, _ := json.Marshal(exp)
 	if !strings.Contains(string(raw), `"folders":[]`) || !strings.Contains(string(raw), `"items":[]`) {
 		t.Errorf("empty arrays must not be null: %s", raw)
+	}
+}
+
+func TestIdentityAliasCollisions(t *testing.T) {
+	got := convertOne(t, proton.Item{ID: "1", Title: "i", Type: "identity",
+		Identity: map[string]string{"address1": "A", "streetAddress": ""}})
+	if got.Identity.Address1 != "A" {
+		t.Errorf("empty alias wiped value: %+v", got.Identity)
+	}
+	got = convertOne(t, proton.Item{ID: "1", Title: "i", Type: "identity",
+		Identity: map[string]string{"address1": "A", "streetAddress": "B"}})
+	if got.Identity.Address1 != "A" {
+		t.Errorf("first value must win: %+v", got.Identity)
+	}
+	wantField(t, got, "streetAddress", "B", bitwarden.FieldText)
+	got = convertOne(t, proton.Item{ID: "1", Title: "i", Type: "identity",
+		Identity: map[string]string{"address1": "A", "streetAddress": "A"}})
+	if _, ok := field(got, "streetAddress"); ok {
+		t.Error("identical alias values must not duplicate")
 	}
 }
