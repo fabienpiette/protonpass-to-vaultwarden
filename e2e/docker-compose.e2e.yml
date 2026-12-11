@@ -1,0 +1,18 @@
+# Throwaway Vaultwarden for the end-to-end test. Never expose it.
+# Run e2e/certs.sh first (Bitwarden clients require HTTPS).
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.37.5
+    restart: "no"
+    environment:
+      SIGNUPS_ALLOWED: "true"
+      DOMAIN: https://localhost:8099
+      ROCKET_TLS: '{certs="/ssl/cert.pem",key="/ssl/key.pem"}'
+    ports:
+      - "127.0.0.1:8099:80"
+    volumes:
+      - pp2vw-e2e-data:/data
+      - ./.certs:/ssl:ro
+
+volumes:
+  pp2vw-e2e-data:

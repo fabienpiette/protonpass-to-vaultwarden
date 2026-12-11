@@ -1,0 +1,26 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_4",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "An Alias",
+      "note": "alias note",
+      "item_uuid": "deadbeef",
+      "content": {
+        "Alias": {
+          "alias_email": "alias.abc@passinbox.com"
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

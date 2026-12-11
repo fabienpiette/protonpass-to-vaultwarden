@@ -1,0 +1,27 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_7",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "An SSH Key",
+      "note": "",
+      "item_uuid": "deadbeef",
+      "content": {
+        "SshKey": {
+          "private_key": "-----BEGIN FAKE PRIVATE KEY-----\nabc\n-----END FAKE PRIVATE KEY-----",
+          "public_key": "ssh-ed25519 AAAAFAKE fake@example"
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

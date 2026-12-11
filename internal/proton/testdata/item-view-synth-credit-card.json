@@ -1,0 +1,31 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_5",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "A Card",
+      "note": "",
+      "item_uuid": "deadbeef",
+      "content": {
+        "CreditCard": {
+          "cardholder_name": "Jane Doe",
+          "card_type": "Visa",
+          "number": "4111111111111111",
+          "verification_number": "123",
+          "expiration_date": "2030-05",
+          "pin": "9999"
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

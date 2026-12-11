@@ -1,0 +1,28 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_8",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "A WiFi",
+      "note": "",
+      "item_uuid": "deadbeef",
+      "content": {
+        "Wifi": {
+          "ssid": "HomeNet",
+          "password": "wifi-pass",
+          "security": "WPA2"
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

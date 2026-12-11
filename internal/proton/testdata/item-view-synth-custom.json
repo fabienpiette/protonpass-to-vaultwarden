@@ -1,0 +1,51 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_9",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "A Custom",
+      "note": "",
+      "item_uuid": "deadbeef",
+      "content": {
+        "Custom": {
+          "sections": [
+            {
+              "section_name": "Sec1",
+              "section_fields": [
+                {
+                  "field_name": "SecText",
+                  "content": {
+                    "Text": "sv"
+                  }
+                },
+                {
+                  "field_name": "SecHidden",
+                  "content": {
+                    "Hidden": "hv"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "extra_fields": [
+        {
+          "field_name": "Anything",
+          "content": {
+            "Text": "custom-val"
+          }
+        }
+      ],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}

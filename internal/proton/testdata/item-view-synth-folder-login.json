@@ -1,0 +1,32 @@
+{
+  "item": {
+    "id": "SYNTHETIC_ITEM_ID_11",
+    "share_id": "SYNTHETIC_SHARE_ID",
+    "vault_id": "SYNTHETIC_VAULT_ID",
+    "content": {
+      "title": "In Folder",
+      "note": "",
+      "item_uuid": "deadbeef",
+      "content": {
+        "Login": {
+          "email": "",
+          "username": "fu",
+          "password": "fp",
+          "urls": [],
+          "totp_uri": "",
+          "passkeys": [],
+          "autofill_urls": []
+        }
+      },
+      "extra_fields": [],
+      "platform_specific": null,
+      "custom_icon": null
+    },
+    "state": "Active",
+    "flags": [],
+    "create_time": "2026-12-03T14:06:58",
+    "modify_time": "2026-12-03T14:06:58",
+    "last_use_time": null
+  },
+  "attachments": []
+}
