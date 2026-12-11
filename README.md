@@ -91,7 +91,17 @@ If the container cannot resolve or reach that hostname (split DNS, VPN-only reco
 - The `/snapshots` folder (for example on a NAS) must be writable by uid 10001: `chown 10001:10001 /mnt/nas/protonpass-snapshots`. The container runs as that non-root user. If the host does not mount the NAS, use an NFS volume instead of the bind mount (the export must be writable by uid 10001 too):
 
   ```yaml
+  services:
+    pp2vw:
+      volumes:
+        - pp2vw-data:/data
+        - type: volume
+          source: pp2vw-snapshots
+          target: /snapshots
+          volume:
+            nocopy: true  # otherwise Docker may try to chown the export, which fails with root_squash
   volumes:
+    pp2vw-data:
     pp2vw-snapshots:
       driver: local
       driver_opts:
