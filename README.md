@@ -41,7 +41,7 @@ The container is reported "unhealthy" until the first successful sync (after a 1
 | --- | --- | --- |
 | `PROTON_PASS_PERSONAL_ACCESS_TOKEN` | required | secret |
 | `PROTON_PASS_EXTRA_PASSWORD` | | secret, optional |
-| `BW_SERVER_URL` | required | |
+| `BW_SERVER_URL` | required | must be `https://`: `bw` refuses plain HTTP, see [Reaching Vaultwarden](#reaching-vaultwarden) |
 | `BW_CLIENTID`, `BW_CLIENTSECRET`, `BW_PASSWORD` | required | secrets |
 | `GOTIFY_URL` | required | |
 | `GOTIFY_TOKEN` | required | secret |
@@ -74,10 +74,31 @@ docker exec -e FORCE_SYNC=true pp2vw pp2vw run
 
 Pass secrets as plain environment variables (for example through Portainer), or use the `*_FILE` variant to read them from a file such as a Docker secret (trailing newline trimmed). Setting both a variable and its `_FILE` is a config error. Supported: `PROTON_PASS_PERSONAL_ACCESS_TOKEN`, `PROTON_PASS_EXTRA_PASSWORD`, `BW_CLIENTID`, `BW_CLIENTSECRET`, `BW_PASSWORD`, `GOTIFY_TOKEN`, `SNAPSHOT_PASSWORD`.
 
+### Reaching Vaultwarden
+
+`BW_SERVER_URL` must be an `https://` URL. `bw` rejects plain HTTP with "Insecure URL not allowed", including for addresses on a Docker network such as `http://vaultwarden:80`. Use the hostname your reverse proxy serves, not an IP address, so that the certificate matches. For a certificate from a private CA, set `NODE_EXTRA_CA_CERTS`.
+
+If the container cannot resolve or reach that hostname (split DNS, VPN-only records), pin it to the proxy's LAN address in the compose file:
+
+```yaml
+    extra_hosts:
+      - "vault.example.com:192.0.2.10"
+```
+
 ### Container notes
 
 - `stop_grace_period: 6m` is required: on shutdown the job waits up to 5 minutes for a running sync plus 45 seconds of cleanup. Docker's default 10 seconds would SIGKILL it mid-sync.
-- The `/snapshots` folder (for example on a NAS) must be writable by uid 10001: `chown 10001:10001 /mnt/nas/protonpass-snapshots`. The container runs as that non-root user.
+- The `/snapshots` folder (for example on a NAS) must be writable by uid 10001: `chown 10001:10001 /mnt/nas/protonpass-snapshots`. The container runs as that non-root user. If the host does not mount the NAS, use an NFS volume instead of the bind mount (the export must be writable by uid 10001 too):
+
+  ```yaml
+  volumes:
+    pp2vw-snapshots:
+      driver: local
+      driver_opts:
+        type: nfs
+        o: "addr=192.0.2.20,rw,nfsvers=4"
+        device: ":/pp2vw-snapshots"
+  ```
 - `/tmp` must be a tmpfs (the compose file mounts one): the plaintext import file and the `pass-cli` session (its key is a file with the `fs` key provider) live there and never touch disk. `run` and `serve` refuse to start (exit code 2) if `/tmp` is not a tmpfs, unless `ALLOW_NON_TMPFS=true` (unsafe, for local development only).
 - `/data` holds the run state, lock and `bw` data (encrypted vault cache; `bw` logs out after every run). The compose file uses a named volume. If you bind-mount a host folder instead, it must be owned by uid 10001: `chown 10001:10001 /path/to/pp2vw-data`.
 - The snapshot password is passed on the `bw export` command line inside the container (`bw` has no environment alternative), so it is visible in the container's process list during the export. This is acceptable because the container is single-purpose.
