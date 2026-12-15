@@ -32,11 +32,25 @@ func fixture(t *testing.T, name string) []byte {
 
 func arg(c execx.Cmd, flag string) string {
 	for i, a := range c.Args {
+		if v, ok := strings.CutPrefix(a, flag+"="); ok {
+			return v
+		}
 		if a == flag && i+1 < len(c.Args) {
 			return c.Args[i+1]
 		}
 	}
 	return ""
+}
+
+// rejectDashValues fails like pass-cli (clap) does when an option's value is a
+// separate argument that starts with "-": "unexpected argument '-R' found".
+func rejectDashValues(c execx.Cmd) error {
+	for i, a := range c.Args {
+		if i > 0 && strings.HasPrefix(a, "-") && strings.HasPrefix(c.Args[i-1], "--") && !strings.Contains(c.Args[i-1], "=") {
+			return errors.New("unexpected argument '" + a + "' found")
+		}
+	}
+	return nil
 }
 
 var viewFixtures = map[string]string{
@@ -291,5 +305,36 @@ func TestItemViewUsesVaultShareIDWhenListOmitsIt(t *testing.T) {
 	}}
 	if _, err := NewClient(r, "tok", "", t.TempDir()).Read(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Proton IDs are base64url, so about 1 in 32 starts with "-" (seen in production).
+func TestIDsStartingWithDashArePassedAsValues(t *testing.T) {
+	r := &fakeRunner{fn: func(c execx.Cmd) ([]byte, error) {
+		if err := rejectDashValues(c); err != nil {
+			return nil, err
+		}
+		switch {
+		case c.Args[0] == "vault":
+			return []byte(`{"vaults":[{"name":"V","share_id":"-SHARE_V"}]}`), nil
+		case c.Args[1] == "list":
+			if arg(c, "--share-id") != "-SHARE_V" {
+				return nil, errors.New("wrong share id")
+			}
+			return []byte(`{"items":[{"id":"-I1","state":"Active"}],"folders":[]}`), nil
+		case c.Args[1] == "view":
+			if arg(c, "--share-id") != "-SHARE_V" || arg(c, "--item-id") != "-I1" {
+				return nil, errors.New("wrong ids")
+			}
+			return view("-I1", "t", `"Note"`), nil
+		}
+		return nil, errors.New("unexpected")
+	}}
+	vs, err := NewClient(r, "tok", "", t.TempDir()).Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 1 || len(vs[0].Items) != 1 || vs[0].Items[0].ID != "-I1" {
+		t.Fatalf("vaults: %+v", vs)
 	}
 }

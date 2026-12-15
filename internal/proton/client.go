@@ -79,7 +79,7 @@ func (c *Client) Read(ctx context.Context) ([]Vault, error) {
 // name lookup would read the first duplicate twice and never the other.
 func (c *Client) readVault(ctx context.Context, ref vaultRef) (Vault, error) {
 	v := Vault{Name: ref.Name}
-	out, err := c.run(ctx, c.baseEnv(), "item", "list", "--share-id", ref.ShareID, "--filter-state", "active", "--output", "json")
+	out, err := c.run(ctx, c.baseEnv(), "item", "list", "--share-id="+ref.ShareID, "--filter-state", "active", "--output", "json")
 	if err != nil {
 		return v, fmt.Errorf("pass-cli item list (share %s): %w", ref.ShareID, err)
 	}
@@ -96,7 +96,7 @@ func (c *Client) readVault(ctx context.Context, ref vaultRef) (Vault, error) {
 		if share == "" {
 			share = ref.ShareID
 		}
-		raw, err := c.run(ctx, c.baseEnv(), "item", "view", "--share-id", share, "--item-id", li.ID, "--output", "json")
+		raw, err := c.run(ctx, c.baseEnv(), "item", "view", "--share-id="+share, "--item-id="+li.ID, "--output", "json")
 		if err != nil {
 			return v, fmt.Errorf("pass-cli item view (item %s): %w", li.ID, err)
 		}
