@@ -78,6 +78,8 @@ Pass secrets as plain environment variables (for example through Portainer), or 
 
 `BW_SERVER_URL` must be an `https://` URL. `bw` rejects plain HTTP with "Insecure URL not allowed", including for addresses on a Docker network such as `http://vaultwarden:80`. Use the hostname your reverse proxy serves, not an IP address, so that the certificate matches. For a certificate from a private CA, set `NODE_EXTRA_CA_CERTS`.
 
+Vaultwarden must be **1.37.4 or later**. The bundled `bw` records a key ID at every unlock (`/accounts/key-management/user-key-id`); older servers answer 404 and the unlock fails with `KeyIdBackfillError`.
+
 If the container cannot resolve or reach that hostname (split DNS, VPN-only records), pin it to the proxy's LAN address in the compose file:
 
 ```yaml
