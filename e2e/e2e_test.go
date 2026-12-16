@@ -97,6 +97,9 @@ func fakeVaults() []proton.Vault {
 			// Edge cases: an item with an empty title, and a non-custom type
 			// carrying fields flattened from Proton sections.
 			{ID: "e2e-empty-title", Title: "", Type: "login", Username: "nobody", Password: "pw-3"},
+			// Over Vaultwarden's 10,000-character encrypted note limit: without
+			// the split, it makes the server reject the whole import.
+			{ID: "e2e-long-note", Title: "Long note", Type: "note", Note: longNote},
 			{ID: "e2e-wifi-sections", Title: "Wifi with sections", Type: "wifi",
 				WiFi: &proton.WiFi{SSID: "attic", Password: "wifipw2", Security: "WPA3"},
 				Extra: []proton.Field{{Name: "Router admin", Value: "adminpw", Kind: proton.FieldHidden},
@@ -105,13 +108,26 @@ func fakeVaults() []proton.Vault {
 	}
 }
 
+// longNote is 20,000 bytes, with a non-ASCII character near the split point.
+var longNote = strings.Repeat("0123456789", 690) + "é" + strings.Repeat("abcdefghij", 1310)
+
 type bwItem struct {
 	Type   int    `json:"type"`
 	Name   string `json:"name"`
+	Notes  string `json:"notes"`
 	Fields []struct {
 		Name  string `json:"name"`
 		Value string `json:"value"`
 	} `json:"fields"`
+}
+
+func (i bwItem) field(name string) string {
+	for _, f := range i.Fields {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 func (i bwItem) protonID() string {
@@ -226,6 +242,12 @@ func TestSyncAgainstVaultwarden(t *testing.T) {
 		seen := map[string]int{}
 		for _, it := range items {
 			seen[it.protonID()]++
+			if it.protonID() == "e2e-long-note" {
+				head, ok := strings.CutSuffix(it.Notes, "\n\n[continued in the field \"Note (continued)\"]")
+				if !ok || head+it.field("Note (continued)") != longNote {
+					t.Errorf("run %d: long note not rebuilt from its note and field (note %d bytes)", run, len(it.Notes))
+				}
+			}
 			if it.protonID() == "e2e-ssh" && it.Type != bitwarden.TypeSSHKey {
 				t.Errorf("run %d: SSH key stored as type %d, want 5", run, it.Type)
 			}

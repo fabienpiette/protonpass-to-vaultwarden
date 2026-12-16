@@ -261,6 +261,9 @@ func (s *Syncer) run(ctx context.Context, cleanup *[]error) *StepError {
 	if report.Unknown > 0 {
 		log.Warn("items with unknown Proton type stored as secure notes", "count", report.Unknown)
 	}
+	if report.SplitNotes > 0 {
+		log.Info("notes too long for Vaultwarden continue in a field", "count", report.SplitNotes, "field", "Note (continued)")
+	}
 	tmpPath, err := s.writeImportFile(export)
 	if err != nil {
 		return s.fail(ctx, StepConvert, err)
