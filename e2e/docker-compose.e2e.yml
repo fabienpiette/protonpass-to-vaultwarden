@@ -6,6 +6,10 @@ services:
     restart: "no"
     environment:
       SIGNUPS_ALLOWED: "true"
+      # One test run logs in 4 times; the default bucket (10, refilled 1/min)
+      # runs dry after a few back-to-back runs. Throwaway server only.
+      LOGIN_RATELIMIT_MAX_BURST: "100"
+      LOGIN_RATELIMIT_SECONDS: "1"
       DOMAIN: https://localhost:8099
       ROCKET_TLS: '{certs="/ssl/cert.pem",key="/ssl/key.pem"}'
     ports:
