@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/bitwarden"
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/proton"
@@ -353,5 +354,79 @@ func TestIdentityAliasCollisions(t *testing.T) {
 		Identity: map[string]string{"address1": "A", "streetAddress": "A"}})
 	if _, ok := field(got, "streetAddress"); ok {
 		t.Error("identical alias values must not duplicate")
+	}
+}
+
+// encryptedLen is the length of the Bitwarden EncString ("2.iv|ct|mac", AES-CBC
+// with PKCS#7 padding) for n plaintext bytes: what Vaultwarden measures.
+func encryptedLen(n int) int {
+	ct := 16 * (n/16 + 1)
+	b64 := func(k int) int { return 4 * ((k + 2) / 3) }
+	return len("2.") + b64(16) + 1 + b64(ct) + 1 + b64(32)
+}
+
+// vaultwardenMaxNote is Vaultwarden's default limit on an encrypted Notes value;
+// one item over it makes the whole import fail.
+const vaultwardenMaxNote = 10000
+
+func TestNoteLimitFitsVaultwarden(t *testing.T) {
+	if l := encryptedLen(maxNoteBytes); l > vaultwardenMaxNote {
+		t.Fatalf("maxNoteBytes %d encrypts to %d chars, over %d", maxNoteBytes, l, vaultwardenMaxNote)
+	}
+}
+
+func TestLongNoteIsSplitIntoAField(t *testing.T) {
+	for name, note := range map[string]string{
+		"ascii":     strings.Repeat("abcdefghij", 2000), // 20,000 bytes
+		"multibyte": "x" + strings.Repeat("é€😀", 2000),  // 9 bytes per group: cuts land inside runes
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := convertOne(t, proton.Item{ID: "1", Title: "n", Type: "note", Note: note})
+			if got.Notes == nil || len(*got.Notes) > maxNoteBytes || encryptedLen(len(*got.Notes)) > vaultwardenMaxNote {
+				t.Fatalf("notes not shortened: %d bytes", len(*got.Notes))
+			}
+			head, ok := strings.CutSuffix(*got.Notes, noteContinuedMarker)
+			if !ok {
+				t.Fatalf("notes do not end with the marker: %q", (*got.Notes)[len(*got.Notes)-60:])
+			}
+			f, ok := field(got, noteContinuedField)
+			if !ok || f.Type != bitwarden.FieldText {
+				t.Fatalf("missing text field %q: %+v", noteContinuedField, got.Fields)
+			}
+			if head+f.Value != note {
+				t.Error("note text lost or changed by the split")
+			}
+			if !utf8.ValidString(head) || !utf8.ValidString(f.Value) {
+				t.Error("split inside a UTF-8 character")
+			}
+		})
+	}
+}
+
+func TestNoteAtTheLimitIsKept(t *testing.T) {
+	note := strings.Repeat("a", maxNoteBytes)
+	got := convertOne(t, proton.Item{ID: "1", Title: "n", Type: "note", Note: note})
+	if got.Notes == nil || *got.Notes != note {
+		t.Error("a note at the limit was changed")
+	}
+	if _, ok := field(got, noteContinuedField); ok {
+		t.Error("a note at the limit was split")
+	}
+}
+
+func TestLongAliasNoteIsSplitAndCounted(t *testing.T) {
+	long := strings.Repeat("z", 3*maxNoteBytes)
+	exp, rep := Convert([]proton.Vault{{Name: "V", Items: []proton.Item{
+		{ID: "1", Title: "a", Type: "alias", AliasEmail: "x@passmail.net", Note: long},
+		{ID: "2", Title: "b", Type: "note", Note: "short"},
+	}}})
+	if rep.SplitNotes != 1 {
+		t.Errorf("SplitNotes = %d, want 1", rep.SplitNotes)
+	}
+	it := exp.Items[0]
+	f, ok := field(it, noteContinuedField)
+	head, _ := strings.CutSuffix(*it.Notes, noteContinuedMarker)
+	if !ok || head+f.Value != "Proton alias\n\n"+long {
+		t.Error("alias note lost or changed by the split")
 	}
 }

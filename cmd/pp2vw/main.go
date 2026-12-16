@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -46,13 +47,23 @@ type deps struct {
 	Log      *slog.Logger
 	// Timeout bounds one sync run (RUN_TIMEOUT); 0 means no deadline.
 	Timeout time.Duration
+	// CheckTimeout bounds one check (both logins); 0 means no deadline.
+	CheckTimeout time.Duration
 	// AlertOnLocked sends a Gotify warning when the lock is held: set for
 	// scheduled and boot runs, where nobody watches the exit code.
 	AlertOnLocked bool
 }
 
-// lockedAlertTimeout bounds the "previous run still in progress" warning.
+// lockedAlertTimeout bounds the "previous run still in progress" and
+// "crashed" alerts.
 const lockedAlertTimeout = 30 * time.Second
+
+// checkTimeout bounds `pp2vw check`: two logins take well under a minute, so a
+// check still running after this is hung on pass-cli or bw.
+const checkTimeout = 10 * time.Minute
+
+// alertPriorityFailure matches mirror's priority for a failed sync.
+const alertPriorityFailure = 8
 
 // withLock runs fn while holding the run lock. check shares the pass-cli
 // session dir and bw appdata with a sync, so it must not run beside one.
@@ -79,6 +90,36 @@ func withLock(ctx context.Context, d deps, fn func() int) int {
 		return exitLocked
 	}
 	defer release()
+	return guard(ctx, d, fn)
+}
+
+// guard runs fn and turns a panic into a scrubbed log line, a Gotify alert and
+// exitFailure, so a crash is reported like any other failure and its value or
+// stack never reaches the logs unscrubbed. The sync's own deferred cleanup
+// (logouts, removing the plaintext import file) has run by the time it recovers.
+func guard(ctx context.Context, d deps, fn func() int) (code int) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		scrub := d.Syncer.Secrets.Scrub
+		value := scrub(fmt.Sprint(r))
+		d.Log.Error("run panicked", "panic", value, "stack", scrub(string(debug.Stack())))
+		if d.Syncer.Notifier != nil {
+			actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockedAlertTimeout)
+			defer cancel()
+			err := d.Syncer.Notifier.Send(actx, notify.Message{
+				Title:    "pp2vw: sync crashed",
+				Body:     "pp2vw crashed (Go panic: " + value + "). The stack trace is in the container logs.",
+				Priority: alertPriorityFailure,
+			})
+			if err != nil {
+				d.Log.Error("notification failed", "error", scrub(err.Error()))
+			}
+		}
+		code = exitFailure
+	}()
 	return fn()
 }
 
@@ -111,7 +152,15 @@ func runOnce(ctx context.Context, d deps) int {
 // runCheck verifies both logins under the run lock.
 func runCheck(ctx context.Context, d deps, out io.Writer) int {
 	scrub := d.Syncer.Secrets.Scrub
+	if d.CheckTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.CheckTimeout)
+		defer cancel()
+	}
 	fail := func(what string, err error) int {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("check timed out after %s: %w", d.CheckTimeout, err)
+		}
 		d.Log.Error("check failed", "check", what, "err", scrub(err.Error()))
 		return exitFailure
 	}
@@ -227,7 +276,7 @@ func newApp() (*app, int) {
 }
 
 func (a *app) deps() deps {
-	return deps{LockPath: a.lockP, Syncer: a.syncer, Log: a.log, Timeout: a.cfg.RunTimeout}
+	return deps{LockPath: a.lockP, Syncer: a.syncer, Log: a.log, Timeout: a.cfg.RunTimeout, CheckTimeout: checkTimeout}
 }
 
 // Shutdown timings for serve.
@@ -244,6 +293,9 @@ type scheduler struct {
 	Log        *slog.Logger
 	Grace      time.Duration // wait for running jobs after stop before cancelling
 	PostCancel time.Duration // extra wait after cancelling, for detached cleanup
+	// Scrub hides secrets in the value and stack of a panic that escapes a
+	// job; nil leaves them as they are.
+	Scrub func(string) string
 }
 
 // serveLoop runs the cron scheduler until stop is done, then waits for running
@@ -260,11 +312,14 @@ func (sc scheduler) serveLoop(stop context.Context) int {
 		defer wg.Done()
 		sc.Job(runCtx)
 	}
-	// A panicking job must not take serve down: cron jobs go through
-	// cron.Recover, the boot run through recoverJob.
-	cronLog := cron.PrintfLogger(slog.NewLogLogger(sc.Log.Handler(), slog.LevelError))
-	c := cron.New(cron.WithLocation(sc.Location), cron.WithChain(cron.Recover(cronLog)))
-	if _, err := c.AddFunc(sc.Schedule, tracked); err != nil {
+	// A panicking job must not take serve down. runOnce already recovers
+	// inside the lock; recoverJob is the scrubbing backstop for the rest,
+	// for cron jobs and the boot run alike (cron.Recover would log unscrubbed).
+	c := cron.New(cron.WithLocation(sc.Location))
+	if _, err := c.AddFunc(sc.Schedule, func() {
+		defer sc.recoverJob()
+		tracked()
+	}); err != nil {
 		sc.Log.Error("invalid schedule", "err", err.Error())
 		return exitConfig
 	}
@@ -303,14 +358,18 @@ func (sc scheduler) serveLoop(stop context.Context) int {
 
 func (sc scheduler) recoverJob() {
 	if r := recover(); r != nil {
-		sc.Log.Error("run panicked", "panic", fmt.Sprint(r))
+		scrub := sc.Scrub
+		if scrub == nil {
+			scrub = func(s string) string { return s }
+		}
+		sc.Log.Error("run panicked", "panic", scrub(fmt.Sprint(r)), "stack", scrub(string(debug.Stack())))
 	}
 }
 
 func (a *app) serve(ctx context.Context) int {
 	return scheduler{
 		Schedule: a.cfg.Schedule, Location: a.cfg.Location, RunOnStart: a.cfg.RunOnStart,
-		Log: a.log, Grace: shutdownWait, PostCancel: postCancelWait,
+		Log: a.log, Grace: shutdownWait, PostCancel: postCancelWait, Scrub: a.syncer.Secrets.Scrub,
 		Job: func(runCtx context.Context) {
 			d := a.deps()
 			d.AlertOnLocked = true
@@ -350,7 +409,8 @@ func realMain(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if cmd == "serve" || cmd == "run" {
+	// check needs the tmpfs too: the pass-cli session key is written to /tmp.
+	if cmd == "serve" || cmd == "run" || cmd == "check" {
 		a.log.Info("starting", "version", version, "command", cmd)
 		if code := requireTmpfs(tmpDir, a.cfg.AllowNonTmpfs, syscall.Statfs, a.log); code != exitOK {
 			return code

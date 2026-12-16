@@ -24,11 +24,15 @@ import (
 
 type fakeSource struct {
 	logins    int
-	blockRead bool // Read waits for ctx to end, like a hung pass-cli
+	blockRead bool   // Read waits for ctx to end, like a hung pass-cli
+	panicRead string // Read panics with this value
 }
 
 func (f *fakeSource) Login(context.Context) error { f.logins++; return nil }
 func (f *fakeSource) Read(ctx context.Context) ([]proton.Vault, error) {
+	if f.panicRead != "" {
+		panic(f.panicRead)
+	}
 	if f.blockRead {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -40,9 +44,23 @@ func (f *fakeSource) TokenExpiry(context.Context) (time.Time, bool, error) {
 }
 func (f *fakeSource) Logout(context.Context) error { return nil }
 
-type fakeTarget struct{ opens int }
+type fakeTarget struct {
+	opens     int
+	blockOpen bool   // Open waits for ctx to end, like a hung bw unlock
+	panicOpen string // Open panics with this value
+}
 
-func (f *fakeTarget) Open(context.Context) error { f.opens++; return nil }
+func (f *fakeTarget) Open(ctx context.Context) error {
+	f.opens++
+	if f.panicOpen != "" {
+		panic(f.panicOpen)
+	}
+	if f.blockOpen {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
 func (f *fakeTarget) Inventory(context.Context) (bitwarden.Inventory, error) {
 	return bitwarden.Inventory{}, nil
 }
@@ -280,3 +298,92 @@ func TestServeCancelsAfterGraceThenWaitsForCleanup(t *testing.T) {
 
 // typeOf converts v to the platform's Statfs_t.Type field type.
 func typeOf[T ~int32 | ~int64 | ~uint32 | ~uint64](_ T, v int64) T { return T(v) }
+
+// secretPanic is what a panic could carry: a value that is also a secret.
+const secretPanic = "panic carrying hunter2-super-secret"
+
+func scrubbingDeps(t *testing.T, src *fakeSource, tgt *fakeTarget, n *fakeNotifier, logs io.Writer) deps {
+	t.Helper()
+	sec := &execx.Secrets{}
+	sec.Add("hunter2-super-secret")
+	log := slog.New(slog.NewJSONHandler(logs, nil))
+	return deps{LockPath: filepath.Join(t.TempDir(), "sync.lock"), Log: log,
+		Syncer: &mirror.Syncer{Source: src, Target: tgt, Notifier: n, Secrets: sec, Now: time.Now, Log: log,
+			Opts: mirror.Options{StatePath: filepath.Join(t.TempDir(), "state.json"), TmpDir: t.TempDir()}}}
+}
+
+func assertLockFree(t *testing.T, lp string) {
+	t.Helper()
+	rel, ok, err := lock.TryAcquire(lp)
+	if err != nil || !ok {
+		t.Fatal("lock still held after a panic")
+	}
+	rel()
+}
+
+func TestRunOncePanicIsScrubbedAlertedAndFails(t *testing.T) {
+	var logs strings.Builder
+	n := &fakeNotifier{}
+	d := scrubbingDeps(t, &fakeSource{panicRead: secretPanic}, &fakeTarget{}, n, &logs)
+	if code := runOnce(context.Background(), d); code != exitFailure {
+		t.Fatalf("exit=%d", code)
+	}
+	if strings.Contains(logs.String(), "hunter2") || !strings.Contains(logs.String(), "panic carrying ***") {
+		t.Errorf("panic not scrubbed in logs:\n%s", logs.String())
+	}
+	if len(n.sent) != 1 || !strings.Contains(n.sent[0].Title, "crashed") || strings.Contains(n.sent[0].Body, "hunter2") {
+		t.Errorf("alerts: %+v", n.sent)
+	}
+	assertLockFree(t, d.LockPath)
+}
+
+func TestCheckPanicIsScrubbedAndFails(t *testing.T) {
+	var logs strings.Builder
+	d := scrubbingDeps(t, &fakeSource{}, &fakeTarget{panicOpen: secretPanic}, &fakeNotifier{}, &logs)
+	if code := runCheck(context.Background(), d, io.Discard); code != exitFailure {
+		t.Fatalf("exit=%d", code)
+	}
+	if strings.Contains(logs.String(), "hunter2") || !strings.Contains(logs.String(), "panic carrying ***") {
+		t.Errorf("panic not scrubbed in logs:\n%s", logs.String())
+	}
+	assertLockFree(t, d.LockPath)
+}
+
+func TestCheckHasADeadline(t *testing.T) {
+	var logs strings.Builder
+	d := scrubbingDeps(t, &fakeSource{}, &fakeTarget{blockOpen: true}, &fakeNotifier{}, &logs)
+	d.CheckTimeout = 50 * time.Millisecond
+	done := make(chan int)
+	go func() { done <- runCheck(context.Background(), d, io.Discard) }()
+	select {
+	case code := <-done:
+		if code != exitFailure {
+			t.Fatalf("exit=%d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("check did not honour its deadline")
+	}
+	if !strings.Contains(logs.String(), "timed out") {
+		t.Errorf("no timeout in logs:\n%s", logs.String())
+	}
+	assertLockFree(t, d.LockPath)
+}
+
+func TestServeScrubsPanicsOutsideRuns(t *testing.T) {
+	var logs strings.Builder
+	sec := &execx.Secrets{}
+	sec.Add("hunter2-super-secret")
+	sc := testScheduler(func(context.Context) { panic(secretPanic) }, time.Second, time.Second)
+	sc.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	sc.Scrub = sec.Scrub
+	sc.Schedule = "@every 1s"
+	stop, cancel := context.WithCancel(context.Background())
+	done := make(chan int)
+	go func() { done <- sc.serveLoop(stop) }()
+	time.Sleep(1500 * time.Millisecond) // boot run + one cron run
+	cancel()
+	<-done
+	if strings.Contains(logs.String(), "hunter2") || strings.Count(logs.String(), "panic carrying ***") < 2 {
+		t.Errorf("panics not scrubbed:\n%s", logs.String())
+	}
+}

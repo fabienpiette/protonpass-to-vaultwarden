@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/bitwarden"
 	"github.com/fabienpiette/protonpass-to-vaultwarden/internal/proton"
@@ -17,6 +18,32 @@ type Report struct {
 	Total   int
 	ByType  map[string]int
 	Unknown int // items whose Proton type has no dedicated mapping
+	// SplitNotes counts items whose note was too long for Vaultwarden and
+	// continues in the noteContinuedField field.
+	SplitNotes int
+}
+
+// Vaultwarden rejects the whole import when one item's encrypted note is over
+// 10,000 characters, which is about 7,440 bytes of plaintext. Longer notes
+// keep their first maxNoteBytes bytes (marker included) in Notes and continue
+// in a text field, which has no size limit.
+const (
+	maxNoteBytes        = 7000
+	noteContinuedField  = "Note (continued)"
+	noteContinuedMarker = "\n\n[continued in the field \"" + noteContinuedField + "\"]"
+)
+
+// splitNote returns the note unchanged when it fits, or its head (ending with
+// the marker) and the rest. It never cuts inside a UTF-8 character.
+func splitNote(note string) (head, rest string) {
+	if len(note) <= maxNoteBytes {
+		return note, ""
+	}
+	cut := maxNoteBytes - len(noteContinuedMarker)
+	for cut > 0 && !utf8.RuneStart(note[cut]) {
+		cut--
+	}
+	return note[:cut] + noteContinuedMarker, note[cut:]
 }
 
 // identityMap maps Proton identity field names to Bitwarden identity
@@ -73,7 +100,7 @@ func Convert(vaults []proton.Vault) (bitwarden.Export, Report) {
 
 	for _, v := range vaults {
 		for _, it := range v.Items {
-			bw, known := convertItem(it)
+			bw, known, split := convertItem(it)
 			id := folderIDs[folderName(v.Name, it.Folder)]
 			bw.FolderID = &id
 			exp.Items = append(exp.Items, bw)
@@ -81,6 +108,9 @@ func Convert(vaults []proton.Vault) (bitwarden.Export, Report) {
 			rep.ByType[it.Type]++
 			if !known {
 				rep.Unknown++
+			}
+			if split {
+				rep.SplitNotes++
 			}
 		}
 	}
@@ -110,7 +140,8 @@ func newUUID() string {
 
 // convertItem returns the Bitwarden item and whether the Proton type has a
 // dedicated mapping ("custom" is dedicated; anything unrecognised is not).
-func convertItem(it proton.Item) (bitwarden.Item, bool) {
+// The third result reports that the note was split (see splitNote).
+func convertItem(it proton.Item) (bitwarden.Item, bool, bool) {
 	out := bitwarden.Item{Name: it.Title, Fields: []bitwarden.Field{}}
 	notes := it.Note
 	known := true
@@ -211,12 +242,16 @@ func convertItem(it proton.Item) (bitwarden.Item, bool) {
 		addExtra()
 	}
 
+	notes, rest := splitNote(notes)
+	if rest != "" {
+		fields = append(fields, bitwarden.Field{Name: noteContinuedField, Value: rest, Type: bitwarden.FieldText})
+	}
 	fields = append(fields, bitwarden.Field{Name: "proton_item_id", Value: it.ID, Type: bitwarden.FieldHidden})
 	out.Fields = fields
 	if notes != "" {
 		out.Notes = &notes
 	}
-	return out, known
+	return out, known, rest != ""
 }
 
 func extraField(f proton.Field) bitwarden.Field {

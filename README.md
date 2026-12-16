@@ -8,6 +8,8 @@ The goal is an emergency fallback: if Proton is unreachable, log into the mirror
 
 Copied: logins (with TOTP and URLs), notes, aliases, cards, identities, SSH keys, Wi-Fi entries, custom items with their fields, and Proton vault and folder structure (each vault becomes a Bitwarden folder; a `/` in a vault name becomes `-`). Every item carries a hidden custom field `proton_item_id`. Unknown item types are stored as secure notes.
 
+Vaultwarden rejects the whole import if one note is over 10,000 encrypted characters (about 7,400 bytes of text). A longer note keeps its first 7,000 bytes in the note, ending with `[continued in the field "Note (continued)"]`, and the rest goes in a text field of that name. Nothing is lost.
+
 NOT copied:
 
 - attachments
@@ -31,7 +33,7 @@ docker exec pp2vw pp2vw check
 docker exec pp2vw pp2vw run
 ```
 
-`check`, `run` and scheduled runs share one lock: while a sync is running, `check` and `run` exit immediately (exit code 3) with "sync already running", and a scheduled run that finds the lock held sends a Gotify warning ("previous run still in progress"). A run that exceeds `RUN_TIMEOUT` is stopped and alerted as a failure.
+`check`, `run` and scheduled runs share one lock: while a sync is running, `check` and `run` exit immediately (exit code 3) with "sync already running", and a scheduled run that finds the lock held sends a Gotify warning ("previous run still in progress"). A run that exceeds `RUN_TIMEOUT` is stopped and alerted as a failure. `check` stops after 10 minutes, and like `run` it refuses to start unless `/tmp` is a tmpfs (the `pass-cli` session key is written there). If pp2vw itself crashes (a Go panic), the run fails with a "sync crashed" alert; the panic value and stack trace in the logs go through the same secret scrubbing as every other error.
 
 The container is reported "unhealthy" until the first successful sync (after a 10-minute start period), and again whenever the last successful sync is older than 26 hours.
 
